@@ -706,11 +706,11 @@ export class Interpreter {
             // complaining about 37 variables it cannot store (#85), and a script
             // reading last time's value of a puzzle that has been reset.
             this.globals.delete(n);
-          } else if (st.kind === "dumplocal" && this.typed) {
-            // the local twin of dumpglobal: DF.EXE's 0x403a87 hands the names to
-            // the same deleter (0x403e10 -> 0x4082a0) with the frame's locals
-            // where 0x403a9d hands it the globals. TI.EXE 0x4446a7 and tl.exe
-            // 0x40ea87 likewise. Nothing in the three corpora uses it.
+            this.permanents.delete(n.toLowerCase());
+          } else if (st.kind === "dumplocal") {
+            // the local twin of dumpglobal: DF.EXE's 0x403a87 / MDKitchen.exe
+            // 0x412ac0 hands the names to the same deleter with the frame's
+            // locals where 0x403a9d hands it the globals.
             frame.locals.delete(n);
           } else {
             // local — a new variable is the integer 0 (DF.EXE 0x408260)

@@ -184,8 +184,9 @@ test("v5's text file is one CR-separated buffer: read, edited by line, counted a
   expect(await call("counttextstrings")).toBe(2);
   await fails("indextotextstring", 2).toMatchObject({ code: 0xa });
 
-  // a bare filename in the game's file provider (like MDKitchen.ini next to bootfile)
-  const bare = v5({ "MDKitchen.ini": "MDKitchen:MDKitchen:Assets:\r\n" });
+  // a bare filename in the game's file provider (like MDKitchen.ini next to bootfile),
+  // matching fileexists case-insensitively even when the provider keys by lowercase
+  const bare = v5({ "mdkitchen.ini": "MDKitchen:MDKitchen:Assets:\r\n" });
   bare.session.isV5 = true;
   await bare.call("opentextfile", "MDKitchen.ini");
   expect(await bare.call("counttextstrings")).toBe(2);

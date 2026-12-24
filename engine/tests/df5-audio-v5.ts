@@ -130,3 +130,30 @@ test("AudioLibrary.sound matches literal .wav identifiers before stripping .wav"
   expect(lib.soundPriorityV4("click1.wav")).toBe(1);
   expect(lib.soundPriorityV4("bell.wav")).toBe(2);
 });
+
+test("v5 IMA ADPCM tolerates truncated tables, negative offsets, and skips bad stepIndex without drifting", () => {
+  // Block 0 has invalid stepIndex 99 (skipped -> 4 silence samples); block 1 still lands at index 4
+  const bad = new Uint8Array(5);
+  i16(bad, 0, 1234);
+  bad[2] = 99;
+  const good = new Uint8Array(5);
+  i16(good, 0, -400);
+  good[2] = 0;
+  const chunk = v5Soun(
+    { ima: 1, codec: 2, rate: 22050, blockBytes: 8, totalBytes: 16 },
+    [bad, good],
+  );
+  const decoded = decodeAudioContainer(chunk);
+  expect(decoded.samples).toHaveLength(8);
+  expect(Array.from(decoded.samples.slice(0, 4))).toEqual([0, 0, 0, 0]);
+  expect(decoded.samples[4]).toBe(-400 / 32768);
+
+  // Truncated block table returns empty instead of throwing RangeError
+  const trunc = chunk.slice(0, 0x30);
+  expect(decodeAudioContainer(trunc).samples).toHaveLength(0);
+
+  // Negative block offset breaks safely instead of throwing RangeError
+  const neg = chunk.slice();
+  i32(neg, 0x2c, -4);
+  expect(decodeAudioContainer(neg).samples).toHaveLength(0);
+});

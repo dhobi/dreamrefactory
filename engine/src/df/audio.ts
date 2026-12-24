@@ -142,6 +142,7 @@ export function decodeAudioContainer(data: Uint8Array, order: ByteOrder = PC): D
     throw new Error("audio container: bad magic");
   }
   const { codec, sampleRate, byteSize, dataStart } = header;
+  if (byteSize <= 0) return { sampleRate, samples: new Float32Array(0) };
   if (header.ima) return { sampleRate, samples: decodeIma(data, byteSize >> 1, order) };
 
   if (codec === 1) {
@@ -291,7 +292,7 @@ function decodeV40V5Block(
   outPos: number,
   limit: number,
 ): number {
-  if (start >= end || outPos >= limit) return outPos;
+  if (start < 0 || start >= end || end > data.length || outPos >= limit) return outPos;
   let pos = start;
   let n = outPos;
   let state = data[pos++];
@@ -359,6 +360,10 @@ function decodeV41V5(data: Uint8Array, numSamples: number, order: ByteOrder): Fl
     const start = view.getInt32(OFF_DATA_START + b * 4, le);
     const end = Math.min(data.length, view.getInt32(OFF_DATA_START + (b + 1) * 4, le));
     const limit = Math.min(numSamples, n + blockSamples);
+    if (start < 0 || start >= end) {
+      n = limit;
+      continue;
+    }
     let current = 0;
     for (let pos = start; pos < end && n < limit; pos++) {
       const byte = data[pos];
@@ -381,7 +386,9 @@ function decodeImaBlock(
 ): number {
   let pred = view.getInt16(start, le);
   const rawIndex = data[start + 2];
-  if (rawIndex > 88) return outPos;
+  // Invalid step index skips the block, leaving silence for its slot so later
+  // blocks stay aligned (MDKitchen.exe 0x4708af / 0x470a5e / 0x472913).
+  if (rawIndex > 88) return limit;
   let index = rawIndex;
   let n = outPos;
   out[n++] = pred / 32768;
@@ -407,6 +414,7 @@ function decodeIma(data: Uint8Array, numSamples: number, order: ByteOrder): Floa
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const le = little(order);
   const blocks = view.getInt32(OFF_V5_BLOCKS, le);
+  if (blocks <= 0 || OFF_DATA_START + (blocks + 1) * 4 > data.length) return new Float32Array(0);
   const blockBytes = view.getInt32(OFF_V5_BLOCK_SIZE, le);
   // Each block emits at most blockBytes >> 1 samples (1 initial predictor + blockSamples - 1
   // nibbles; the final byte's high nibble is unused padding when blockSamples is even).
@@ -417,8 +425,9 @@ function decodeIma(data: Uint8Array, numSamples: number, order: ByteOrder): Floa
   for (let b = 0; b < blocks && n < numSamples; b++) {
     const at = view.getInt32(OFF_DATA_START + b * 4, le);
     const end = Math.min(data.length, view.getInt32(OFF_DATA_START + (b + 1) * 4, le));
-    if (at + 3 > end) break;
-    n = decodeImaBlock(data, view, le, at, end, out, n, Math.min(numSamples, n + blockSamples));
+    const limit = Math.min(numSamples, n + blockSamples);
+    if (at < 0 || at + 3 > end) break;
+    n = decodeImaBlock(data, view, le, at, end, out, n, limit);
   }
   return n === numSamples ? out : out.subarray(0, n);
 }

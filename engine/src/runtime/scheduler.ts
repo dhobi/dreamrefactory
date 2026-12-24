@@ -262,7 +262,7 @@ export class Scheduler {
    * restore that drew from `ambientRng` would shift the ambient stream against
    * a run that never loaded (the same hazard the seeded stream exists for).
    */
-  restoreLoop(kind: string, name: string, handler: string, remaining: number, pause = 0): void {
+  restoreLoop(kind: string, name: string, handler: string, remaining: number, pause = 0, args?: Value[]): void {
     if (this.loops.length >= this.loopSlots) {
       this.session.onLog(`loadgame: loop table full (${this.loopSlots}), dropping ${kind}/${name}`);
       return;
@@ -272,6 +272,7 @@ export class Scheduler {
       kind: kind.toLowerCase(),
       name: name.toLowerCase(),
       handler: Scheduler.loopHandlerName(handler), // as written: see makeLoop
+      ...(args?.length ? { args } : {}),
       count,
       period: count,
       // the pauseloop count the save holds (+2): a loop paused twice needs two resumes

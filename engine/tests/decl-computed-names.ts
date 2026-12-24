@@ -16,6 +16,7 @@
  */
 import { expect, test } from "vitest";
 import { assembleScript, compileScript } from "@dreamfactory/engine/df/script-asm";
+import type { Token } from "@dreamfactory/engine/df/script";
 import { NullAudioSink } from "@dreamfactory/engine/runtime/audio";
 import { ScriptError, ScriptInstance } from "@dreamfactory/engine/runtime/interp";
 import { parseScript } from "@dreamfactory/engine/runtime/parser";
@@ -112,21 +113,47 @@ test("a computed declaration name that is not a string raises error 0xe (0x4105b
   }
 });
 
-test("computed names work for `local` and `dumplocal` too", async () => {
-  const s = session(false);
-  const res = await run(
-    body(
-      'local "tmp" @ "1"',
-      "tmp1 = 42",
-      "local out",
-      "out = tmp1",
-      'dumplocal ("tmp1")',
-      "return (out)",
-    ),
-    false,
-    s,
-  );
-  expect(res).toBe(42);
+test("computed names work for `local` and `dumplocal` in both v4 and v5, and `dumppermanent` clears permanents", async () => {
+  for (const v5 of [true, false]) {
+    const s = session(v5);
+    // In v5, after dumplocal removes the local shadow `x`, reading `x` resolves
+    // to the global `x` rather than re-creating a local `x = 0`.
+    const res = await run(
+      body(
+        "global x",
+        "x = 77",
+        'local "x"',
+        "x = 42",
+        "local before",
+        "before = x",
+        'dumplocal ("x")',
+        "return (before * 100 + x)",
+      ),
+      v5,
+      s,
+    );
+    expect(res).toBe(4277);
+
+    // dumppermanent (DF5 opcode 4031) removes the variable from both globals and permanents
+    if (v5) {
+      const toks: Token[] = [
+        { kind: "op", id: 4001, name: "code" }, { kind: "var", name: "go" },
+        { kind: "op", id: 4018, name: "(" }, { kind: "op", id: 4019, name: ")" },
+        { kind: "break", indent: 1 },
+        { kind: "op", id: 4030, name: "permanent" }, { kind: "str", value: "keep" },
+        { kind: "break", indent: 1 },
+        { kind: "op", id: 4031, name: "dumppermanent" },
+        { kind: "op", id: 4018, name: "(" }, { kind: "str", value: "keep" }, { kind: "op", id: 4019, name: ")" },
+        { kind: "break", indent: 0 },
+        { kind: "op", id: 4004, name: "endcode" },
+        { kind: "break", indent: 0 },
+      ];
+      const inst = new ScriptInstance("perm", parseScript(toks));
+      await s.interp.runHandler(inst, "go", [], { me: "oven", target: "" });
+      expect(s.interp.globals.has("keep")).toBe(false);
+      expect(s.interp.permanents.has("keep")).toBe(false);
+    }
+  }
 });
 
 test("stray operator typo (`if (-1 = = …)`) keeps the container and raises 0xe only when reached", async () => {

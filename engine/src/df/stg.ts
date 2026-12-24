@@ -1,7 +1,7 @@
 import { latin1, writeNameAt } from "./binary";
 import { DFContainerFile, patchContainerData, readContainerFile } from "./container";
 import { FrameBuffer } from "./image";
-import { decodeFrameV5, isV5Frame, paletteV5 } from "./image-v5";
+import { decodeFrameV5, isKeyFrameV5, isV5Frame, paletteV5 } from "./image-v5";
 import { versionOf, type DfVersion } from "./version";
 
 /**
@@ -299,12 +299,15 @@ function blitTileRGBA(
   width: number,
   height: number,
 ): void {
+  if (!isKeyFrameV5(step)) fb.pixels.fill(0);
   const d = decodeFrameV5(step, fb);
   const pal = paletteV5(step);
+  const rectH = tile.bottom > tile.top ? tile.bottom - tile.top : d.height;
+  const rectW = tile.right > tile.left ? tile.right - tile.left : d.width;
   const y0 = Math.max(0, -tile.top);
   const x0 = Math.max(0, -tile.left);
-  const y1 = Math.min(d.height, height - tile.top);
-  const x1 = Math.min(d.width, width - tile.left);
+  const y1 = Math.min(d.height, rectH, height - tile.top);
+  const x1 = Math.min(d.width, rectW, width - tile.left);
   for (let y = y0; y < y1; y++) {
     const srcRow = y * d.width;
     const dstRow = (tile.top + y) * width + tile.left;

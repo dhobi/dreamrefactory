@@ -18,6 +18,7 @@ import { NullAudioSink } from "@dreamfactory/engine/runtime/audio";
 import { packPoint } from "@dreamfactory/engine/runtime/point";
 import { GameSession } from "@dreamfactory/engine/runtime/session";
 import { ScreenDirector } from "@dreamfactory/engine/web/screen-director";
+import { PuppetView } from "@dreamfactory/engine/web/puppet-view";
 import { resetScreenGamma, setScreenGamma } from "@dreamfactory/engine/web/screen-gamma";
 
 /** build a minimal v5 STEP container filled with palette index `idx`, whose palette[idx] = [r, g, b] */
@@ -202,10 +203,37 @@ test("ScreenDirector draws a scrolled tiled flat in true colour and applies stag
     expect(director.paintWorldInto()).toBe("flat");
     expect(px(1, 1)).toEqual([0x10 + 10, 0xd0, 0x30 - 10, 255]);
 
-    // flatBackdrop carries the true-colour rgba for PuppetView
+    // flatBackdrop carries the true-colour rgba and stageOrigin for PuppetView
     const backdrop = director.flatBackdrop()!;
     expect(backdrop.rgba).toBeDefined();
-    expect([backdrop.width, backdrop.height]).toEqual([12, 6]);
+    expect([backdrop.width, backdrop.height, backdrop.originX, backdrop.originY]).toEqual([12, 6, -4, 0]);
+
+    // PuppetView.composite clips wide backdrops to the viewport without overflowing
+    // row stride and invalidates its cache when origin or shading changes.
+    // Height 126 = 120 px answer band + 6 px art region matching the 12×6 stage.
+    const puppetView = new PuppetView(session, { width: 6, height: 126 });
+    (session.puppetCtrl as unknown as { puppet: unknown }).puppet = {
+      name: "test.pup",
+      visible: true,
+      pup: {
+        file: { containers: [] },
+        paletteRaw: new Uint8Array(256 * 8),
+        bandLocation: 0,
+        stances: [],
+      },
+      stance: null,
+      anim: null,
+      speech: null,
+      choices: [],
+    };
+    const out = new Uint8ClampedArray(6 * 126 * 4);
+    puppetView.composite(out, backdrop);
+    expect([...out.subarray((0 * 6 + 1) * 4, (0 * 6 + 1) * 4 + 4)]).toEqual([0x10 + 10, 0xd0, 0x30 - 10, 255]);
+    expect([...out.subarray((0 * 6 + 5) * 4, (0 * 6 + 5) * 4 + 4)]).toEqual([0x20 + 10, 0x40, 0xf0 - 10, 255]);
+    // Scrolling stageOrigin invalidates the cached puppet composite
+    session.stageOrigin = { x: -8, y: 0 };
+    puppetView.composite(out, director.flatBackdrop()!);
+    expect([...out.subarray((0 * 6 + 1) * 4, (0 * 6 + 1) * 4 + 4)]).toEqual([0x20 + 10, 0x40, 0xf0 - 10, 255]);
   } finally {
     resetScreenGamma();
   }

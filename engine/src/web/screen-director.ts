@@ -881,6 +881,8 @@ export class ScreenDirector {
         height: flat.height,
         palette: flat.palette,
         rgba: this.stageRgba(flat.rgba),
+        originX: this.session.stageOrigin.x,
+        originY: this.session.stageOrigin.y,
       };
     }
     return {
@@ -1232,6 +1234,7 @@ export class ScreenDirector {
     const dx = xr.x - f.posXraw;
     const dy = xr.y - f.posYraw;
     const { frame, width: sw, height: sh } = this.screen;
+    const hiddenRgba = hidden.rgba ? this.stageRgba(hidden.rgba) : null;
     for (let y = 0; y < f.height; y++) {
       const ty = dy + y;
       if (ty < 0 || ty >= sh || ty >= hidden.height) continue;
@@ -1240,11 +1243,11 @@ export class ScreenDirector {
         if (tx < 0 || tx >= sw || tx >= hidden.width) continue;
         if (!f.opaque[y * f.width + x]) continue;
         const d = (ty * sw + tx) * 4;
-        if (hidden.rgba) {
+        if (hiddenRgba) {
           const s = (ty * hidden.width + tx) * 4;
-          frame[d] = hidden.rgba[s];
-          frame[d + 1] = hidden.rgba[s + 1];
-          frame[d + 2] = hidden.rgba[s + 2];
+          frame[d] = hiddenRgba[s];
+          frame[d + 1] = hiddenRgba[s + 1];
+          frame[d + 2] = hiddenRgba[s + 2];
         } else {
           const pal = hidden.pixels[ty * hidden.width + tx] * 4;
           frame[d] = flatPal[pal];

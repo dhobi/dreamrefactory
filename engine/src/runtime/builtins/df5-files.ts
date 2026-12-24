@@ -239,10 +239,11 @@ function registerTextFile(ctx: BuiltinCtx): void {
     // A bare filename with no volume or path separator (e.g. bootfile's
     // `if fileexists ("MDKitchen.ini") opentextfile ("MDKitchen.ini")`): on
     // Windows CWD is the bootfile's folder, so fall back to the game's file
-    // provider the same way `fileexists` does.
+    // provider the same way `fileexists` does (case-insensitive).
     if (!/[:/\\]/.test(path)) {
-      if (!session.files(path)) await session.ensureFile(path);
-      return session.files(path);
+      const lower = path.toLowerCase();
+      if (!session.files(path) && !session.files(lower)) await session.ensureFile(lower);
+      return session.files(path) ?? session.files(lower);
     }
     return null;
   };

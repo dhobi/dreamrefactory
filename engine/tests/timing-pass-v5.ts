@@ -38,7 +38,7 @@ import { ActorInstance } from "@dreamfactory/engine/runtime/actors";
 import { ScriptError } from "@dreamfactory/engine/runtime/interp";
 import { ticksAt } from "@dreamfactory/engine/runtime/clock";
 import { cricketPanV5 } from "@dreamfactory/engine/runtime/crickets-v5";
-import { decodeCrickets, encodeCrickets } from "@dreamfactory/engine/runtime/saveload-v5-tables";
+import { decodeCrickets, decodeLoops, encodeCrickets, encodeLoops } from "@dreamfactory/engine/runtime/saveload-v5-tables";
 import { GameSession } from "@dreamfactory/engine/runtime/session";
 
 /** one tick of RedJack.exe's clock (0x469f80: timeGetTime × 0.06) */
@@ -315,4 +315,16 @@ test("makeloop accepts a bare handler call and delivers its caller-evaluated arg
   expect(s.interp.globals.get("log")).toBe("2:hot");
   await pass(s);
   expect(s.interp.globals.get("log")).toBe("2:hot!done");
+
+  // Save/load round-trip preserves captured loop arguments in the v5 LOO* table
+  await s.sendEvent("sendtoprop", "stove", "arm", [], "stove");
+  const saved = encodeLoops(s);
+  const loaded = bare();
+  decodeLoops(loaded, saved);
+  expect(loaded.scheduler.loops[0]).toMatchObject({
+    kind: "prop",
+    name: "stove",
+    handler: "cooked",
+    args: [2, "hot"],
+  });
 });

@@ -15,9 +15,60 @@
  */
 import { pstrAt, writePstrAt } from "../df/binary";
 import { TABLE } from "../df/savegame-v5";
+import { isLogic, truthy, type Value } from "./interp";
 import type { GameSession } from "./session";
 
 const put16 = (d: Uint8Array, off: number, s: string): void => writePstrAt(d, off, s, 15);
+
+/** format one loop argument as MDKitchen.exe 0x422c50 writes it into the +0x1e call string */
+function formatLoopArg(v: Value): string {
+  if (typeof v === "string") return `"${v}"`;
+  if (isLogic(v)) return truthy(v) ? "true" : "false";
+  return String(Math.trunc(v));
+}
+
+function parseLoopScalar(tok: string): Value | null {
+  const lower = tok.toLowerCase();
+  if (lower === "true") return 1;
+  if (lower === "false") return 0;
+  const num = Number(tok);
+  return Number.isFinite(num) ? Math.trunc(num) : null;
+}
+
+/** parse `handler(arg1,arg2)` from a v5 loop record's +0x1e call string */
+function parseLoopCall(raw: string): { handler: string; args?: Value[] } {
+  const trimmed = raw.trim();
+  const open = trimmed.indexOf("(");
+  if (open < 0 || !trimmed.endsWith(")")) return { handler: trimmed };
+  const handler = trimmed.slice(0, open).trimEnd();
+  const inside = trimmed.slice(open + 1, -1).trim();
+  if (!inside) return { handler };
+  const args: Value[] = [];
+  let i = 0;
+  while (i < inside.length) {
+    while (i < inside.length && inside[i] === " ") i++;
+    if (i >= inside.length) break;
+    if (inside[i] === '"') {
+      const end = inside.indexOf('"', i + 1);
+      if (end < 0) return { handler: trimmed };
+      args.push(inside.slice(i + 1, end));
+      i = end + 1;
+    } else {
+      const comma = inside.indexOf(",", i);
+      const end = comma < 0 ? inside.length : comma;
+      const val = parseLoopScalar(inside.slice(i, end).trim());
+      if (val === null) return { handler: trimmed };
+      args.push(val);
+      i = end;
+    }
+    while (i < inside.length && inside[i] === " ") i++;
+    if (i < inside.length) {
+      if (inside[i] !== ",") return { handler: trimmed };
+      i++;
+    }
+  }
+  return { handler, args };
+}
 
 // ---- loops (LOO*, 64 × 0x9e) ------------------------------------------------------
 
@@ -45,8 +96,9 @@ export function encodeLoops(session: GameSession): Uint8Array {
     v.setInt32(at + 0x06, timed ? Math.max(1, l.deadline ?? 1) : 0, true);
     v.setInt32(at + 0x0a, timed ? 0 : Math.max(1, l.count), true);
     put16(out, at + 0x0e, l.name);
-    // the handler as the statement the service sends (`"<name>", <handler>`)
-    writePstrAt(out, at + 0x1e, `${l.handler}()`, 127);
+    // the handler as the statement the service sends (`"<name>", <handler>(<args>)`)
+    const call = l.args?.length ? `${l.handler}(${l.args.map(formatLoopArg).join(",")})` : `${l.handler}()`;
+    writePstrAt(out, at + 0x1e, call, 127);
   }
   return out;
 }
@@ -63,8 +115,9 @@ export function decodeLoops(session: GameSession, bytes: Uint8Array): void {
     // on load, which leaves its pass count, 0: it fires on the first pass
     const passes = v.getInt32(at + 0x06, true) ? 0 : v.getInt32(at + 0x0a, true);
     const name = pstrAt(bytes, at + 0x0e);
-    // as the statement the engine stores; restoreLoop takes the name out of it
-    session.scheduler.restoreLoop(kind, name, pstrAt(bytes, at + 0x1e), passes);
+    // as the statement the engine stores; restoreLoop keeps the handler name and any captured args
+    const parsed = parseLoopCall(pstrAt(bytes, at + 0x1e));
+    session.scheduler.restoreLoop(kind, name, parsed.handler, passes, 0, parsed.args);
     const l = session.scheduler.loops.at(-1);
     const pause = v.getInt16(at + 0x02, true);
     if (l && pause > 0) {

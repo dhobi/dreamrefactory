@@ -179,7 +179,8 @@ export function writeContainerFile(file: DFContainerFile): Uint8Array {
   // an edit-and-export round trip is byte-identical on a Mac rip too
   const le = little(file.order ?? PC);
   const isGap = (i: number): boolean => containers[i].gap === true;
-  const nextFree = new Map(header.free.map((n, i) => [n, header.free[i + 1] ?? 0]));
+  const free = header.free.filter((n) => n >= 0 && n < containers.length && isGap(n));
+  const nextFree = new Map(free.map((n, i) => [n, free[i + 1] ?? 0]));
 
   const tableSize = containers.length * 4;
   let total = HEADER_SIZE + tableSize;
@@ -193,8 +194,8 @@ export function writeContainerFile(file: DFContainerFile): Uint8Array {
   view.setInt32(0, header.fourCC, le);
   view.setInt32(4, total, le);
   view.setInt32(20, containers.length, le);
-  view.setInt32(FREE_COUNT_AT, header.free.length, le);
-  view.setInt32(FIRST_FREE_AT, header.free[0] ?? 0, le);
+  view.setInt32(FREE_COUNT_AT, free.length, le);
+  view.setInt32(FIRST_FREE_AT, free[0] ?? 0, le);
 
   let pos = HEADER_SIZE + tableSize;
   for (let i = 0; i < containers.length; i++) {

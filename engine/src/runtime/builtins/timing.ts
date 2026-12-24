@@ -31,7 +31,7 @@ export function registerTimingBuiltins(ctx: BuiltinCtx): void {
     const hExpr = argExprs[2];
     let handler = "";
     let args: Value[] | undefined;
-    if (hExpr?.t === "call" && hExpr.id === undefined) {
+    if (!ip.typed && hExpr?.t === "call" && hExpr.id === undefined) {
       handler = hExpr.name;
       if (hExpr.args.length) args = await ip.evalArgs(hExpr.args, frame);
     } else if (hExpr) {
