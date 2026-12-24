@@ -41,6 +41,7 @@
  */
 import { indexedToRGBA } from "@dreamfactory/engine/df/image";
 import { GameSession } from "@dreamfactory/engine/runtime/session";
+import type { SmackerPlayOpts } from "@dreamfactory/engine/runtime/plugins";
 import { DrawSignature } from "@dreamfactory/engine/runtime/signature";
 import { subtitleFont, wrapText } from "./fonts";
 import type { CaptionLine } from "@dreamfactory/engine/runtime/session";
@@ -359,6 +360,7 @@ export class ScreenDirector {
     // (a shell overrides this with a fetch-first version for on-demand movies —
     // GameHost.activateSet, and every game's main.ts)
     session.onPlayMovie = (name, startFrame) => this.playMovie(name, startFrame);
+    session.onPlaySmacker = (name, opts) => this.playSmacker(name, opts);
     /*
      * `hittest(point)`: what is under a screen pixel, and the port's click
      * priority in one place.
@@ -945,8 +947,8 @@ export class ScreenDirector {
       const covers =
         f.originX <= 0 &&
         f.originY <= 0 &&
-        f.width >= this.screen.width &&
-        f.height >= this.screen.height;
+        f.originX + f.width >= this.screen.width &&
+        f.originY + f.height >= this.screen.height;
       // ...so only a clip that leaves screen showing pays for the screen under
       // it (short-circuit: the full-screen 302 never build one), and where
       // there is no screen to show, black.
@@ -2456,6 +2458,14 @@ export class ScreenDirector {
   /** play a movie (chain) to its end; resolves when the sequence finishes */
   playMovie(fileName: string, startFrame = 0): Promise<void> {
     return this.movies.play(fileName, startFrame);
+  }
+
+  /** play a Smacker overlay (`plugin("playsmacker")`) to completion or abort */
+  playSmacker(fileName: string, opts: SmackerPlayOpts): Promise<void> {
+    return this.movies.playSmacker(fileName, opts, {
+      width: this.screen.width,
+      height: this.screen.height,
+    });
   }
 
   /** drop the movie on screen — a load replaces the screen under it */

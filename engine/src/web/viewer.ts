@@ -6,6 +6,7 @@ import { ENGINE_STEP_MS, ticksAt } from "@dreamfactory/engine/runtime/clock";
 import { Value } from "@dreamfactory/engine/runtime/interp";
 import { SetScripts } from "@dreamfactory/engine/runtime/setscripts";
 import { GameSession, MOVE_SPEED_MS } from "@dreamfactory/engine/runtime/session";
+import type { SmackerPlayOpts } from "@dreamfactory/engine/runtime/plugins";
 import { DrawSignature } from "@dreamfactory/engine/runtime/signature";
 import { CachedFrame, RingCache } from "./ring-cache";
 import { ScreenPresenter } from "./screen-presenter";
@@ -899,6 +900,11 @@ export class SetViewer implements RoomLayer {
   /** play a movie modally — resolves when the whole chain ends (MoviePlayer) */
   playMovie(fileName: string, startFrame = 0): Promise<void> {
     return this.dir.movies.play(fileName, startFrame);
+  }
+
+  /** play a Smacker overlay modally (`plugin("playsmacker")`) */
+  playSmacker(fileName: string, opts: SmackerPlayOpts): Promise<void> {
+    return this.dir.playSmacker(fileName, opts);
   }
 
   /** the game is being replaced under this viewer — see MoviePlayer.abandon */

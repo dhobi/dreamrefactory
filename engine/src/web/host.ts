@@ -338,9 +338,9 @@ export class GameHost {
       if (freed > 1048576) this.ui.log(`movies done: freed ${(freed / 1048576).toFixed(1)} MB`);
     };
     // A load replaces the viewer the film is playing on, and the film has to be
-    // told: `this.current` and not a captured viewer, so it always names the one
-    // holding the screen now.
-    this.session.onAbandonMovie = () => this.current?.abandonMovie();
+    // told: `this.current` when a set is open, else `this.director` for SET-less
+    // games (Timelapse, DF5 stage-only titles).
+    this.session.onAbandonMovie = () => (this.current ?? this.director).abandonMovie();
     // the boot's setpath(disk) -> which CD's copy of a both-discs room we read
     this.session.onDiscChange = (disc) => {
       if (this.files.activeDisc?.() === disc) return;
@@ -705,7 +705,7 @@ export class GameHost {
     // Parsed as a TAOOT save it failed on the HUD and resolved, so a speedrun
     // `load()` reported success over the game it had not left.
     if (this.session.profile.loadOpensItsSet) {
-      this.current?.abandonMovie();
+      (this.current ?? this.director).abandonMovie();
       if (!(await this.session.loadGame(bytes))) throw new Error(`not a game this engine could load`);
       this.session.fade.lift();
       return;
@@ -728,7 +728,7 @@ export class GameHost {
     // moment on this path when the right player is still reachable —
     // `MoviePlayer.abandon` is a no-op when nothing is playing, so the second
     // call costs nothing.
-    this.current?.abandonMovie();
+    (this.current ?? this.director).abandonMovie();
     // skipOpen: the room's resources and a viewer, but NOT its openset — that
     // runs from the changeset inside loadGame, at the RESTORED mission and
     // phase. Opening it here ran it twice, the first time on whatever game was
