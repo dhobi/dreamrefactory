@@ -677,39 +677,45 @@ export class Interpreter {
       case "noop":
         return NORMAL;
       case "decl":
-        if (st.kind === "global" || st.kind === "permanent") {
-          for (const n of st.names) if (!this.globals.has(n)) this.globals.set(n, 0);
-          if (st.kind === "permanent") for (const n of st.names) this.permanents.add(n.toLowerCase());
-        } else if (st.kind === "dumpglobal") {
-          // `dumpglobal` DISCARDS the named globals — it is a statement, not a
-          // declaration, whatever its shape suggests. All 64 sites in the corpus
-          // sit in a teardown: `closeset`, `closestage`, `closeenigma`,
-          // `endfight`, or a `dump…globals()` helper called from one, and
-          // turbine.stg's exists for nothing else (`dumpturbineglobals` is four
-          // dumpglobal lines and no other statement, against `initvalue`'s plain
-          // `global` + assignment on the way in).
-          //
-          // bridge.stg's `monkey()` settles it, because its author worked around
-          // it: `arg = drifthappen`, then `dumpglobal drifthappen`, then every
-          // test against `arg`. Copying the value first is pointless unless the
-          // next line destroys it.
-          //
-          // The shipped saves agree from the other side: `coal`, `valve1..3`,
-          // `pump1`, `pump2` and `savenorth` — all dumped on a stage close — have
-          // a record in NONE of the 109, and reading them as declarations would
-          // leave them in the session for the rest of the game: a save
-          // complaining about 37 variables it cannot store (#85), and a script
-          // reading last time's value of a puzzle that has been reset.
-          for (const n of st.names) this.globals.delete(n);
-        } else if (st.kind === "dumplocal" && this.typed) {
-          // the local twin of dumpglobal: DF.EXE's 0x403a87 hands the names to
-          // the same deleter (0x403e10 -> 0x4082a0) with the frame's locals
-          // where 0x403a9d hands it the globals. TI.EXE 0x4446a7 and tl.exe
-          // 0x40ea87 likewise. Nothing in the three corpora uses it.
-          for (const n of st.names) frame.locals.delete(n);
-        } else {
-          // local — a new variable is the integer 0 (DF.EXE 0x408260)
-          for (const n of st.names) if (!frame.locals.has(n)) frame.locals.set(n, 0);
+        // Resolved one entry at a time, as MDKitchen.exe 0x412970 (declare) and
+        // 0x412ac0 (drop) do: plain variable names as written, computed
+        // expressions evaluated and required to be strings (0x4105b0, error 0xe).
+        for (const entry of st.names) {
+          const n = typeof entry === "string" ? entry : await this.evalDeclName(entry, st.kind, frame);
+          if (st.kind === "global" || st.kind === "permanent") {
+            if (!this.globals.has(n)) this.globals.set(n, 0);
+            if (st.kind === "permanent") this.permanents.add(n.toLowerCase());
+          } else if (st.kind === "dumpglobal") {
+            // `dumpglobal` DISCARDS the named globals — it is a statement, not a
+            // declaration, whatever its shape suggests. All 64 sites in the corpus
+            // sit in a teardown: `closeset`, `closestage`, `closeenigma`,
+            // `endfight`, or a `dump…globals()` helper called from one, and
+            // turbine.stg's exists for nothing else (`dumpturbineglobals` is four
+            // dumpglobal lines and no other statement, against `initvalue`'s plain
+            // `global` + assignment on the way in).
+            //
+            // bridge.stg's `monkey()` settles it, because its author worked around
+            // it: `arg = drifthappen`, then `dumpglobal drifthappen`, then every
+            // test against `arg`. Copying the value first is pointless unless the
+            // next line destroys it.
+            //
+            // The shipped saves agree from the other side: `coal`, `valve1..3`,
+            // `pump1`, `pump2` and `savenorth` — all dumped on a stage close — have
+            // a record in NONE of the 109, and reading them as declarations would
+            // leave them in the session for the rest of the game: a save
+            // complaining about 37 variables it cannot store (#85), and a script
+            // reading last time's value of a puzzle that has been reset.
+            this.globals.delete(n);
+          } else if (st.kind === "dumplocal" && this.typed) {
+            // the local twin of dumpglobal: DF.EXE's 0x403a87 hands the names to
+            // the same deleter (0x403e10 -> 0x4082a0) with the frame's locals
+            // where 0x403a9d hands it the globals. TI.EXE 0x4446a7 and tl.exe
+            // 0x40ea87 likewise. Nothing in the three corpora uses it.
+            frame.locals.delete(n);
+          } else {
+            // local — a new variable is the integer 0 (DF.EXE 0x408260)
+            if (!frame.locals.has(n)) frame.locals.set(n, 0);
+          }
         }
         return NORMAL;
       case "assign":
@@ -831,7 +837,7 @@ export class Interpreter {
       case "stray":
         return this.stray(st, frame);
       case "fault":
-        if (!this.typed) return NORMAL;
+        if (!this.typed && !st.always) return NORMAL;
         throw new ScriptError(st.code, st.why);
     }
   }
@@ -982,8 +988,20 @@ export class Interpreter {
     return valueEq(subject, match, true);
   }
 
+  /**
+   * Resolve a computed variable name in `global`/`local`/`permanent`/`dump…`.
+   * MDKitchen.exe 0x4105b0 requires a string result and raises 0xe otherwise.
+   */
+  private async evalDeclName(expr: Expr, kind: string, frame: Frame): Promise<string> {
+    const v = await this.evalExpr(expr, frame);
+    if (typeof v !== "string") throw typeError(`${kind}: expected a string name, got ${show(v)}`);
+    return v;
+  }
+
   async evalExpr(e: Expr, frame: Frame): Promise<Value> {
     switch (e.t) {
+      case "fault":
+        throw new ScriptError(e.code, e.why);
       case "int":
         return e.v;
       case "str":

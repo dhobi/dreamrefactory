@@ -11,7 +11,14 @@ export type Expr =
   | { t: "index"; name: string; index: Expr }
   | CallExpr
   | { t: "bin"; op: string; l: Expr; r: Expr }
-  | { t: "un"; op: "not" | "-"; e: Expr };
+  | { t: "un"; op: "not" | "-"; e: Expr }
+  /**
+   * An expression the original engine refuses when execution reaches it, with
+   * its error code — e.g. a stray operator (`-1 = = substring (…)`, error 0xe
+   * at MDKitchen.exe 0x411250 -> 0x41ab12). Keeping it as an expression lets
+   * the enclosing `if` … `endif` balance and costs only the faulty line.
+   */
+  | { t: "fault"; code: number; why: string };
 
 export interface CallExpr {
   t: "call";
@@ -23,7 +30,13 @@ export interface CallExpr {
 }
 
 export type Stmt =
-  | { t: "decl"; kind: "global" | "permanent" | "local" | "dumpglobal" | "dumplocal"; names: string[] }
+  /**
+   * Each entry in `names` is either a plain variable name (taken as written) or
+   * a computed name expression evaluated to a string at runtime — e.g.
+   * `global "q" @ me`, `dumpglobal ("name")`, `dumpglobal (oldtheme)`
+   * (MDKitchen.exe 0x412970, 0x412ac0, 0x410600, 0x4105b0).
+   */
+  | { t: "decl"; kind: "global" | "permanent" | "local" | "dumpglobal" | "dumplocal"; names: (string | Expr)[] }
   | { t: "assign"; name: string; value: Expr; index?: Expr }
   | { t: "callstmt"; call: CallExpr }
   /**
@@ -58,8 +71,10 @@ export type Stmt =
    */
   | { t: "stray"; id: number; name: string }
   /** a statement the engines refuse when it is reached, with their error code —
-   *  more on the line after a statement (0x1b, TI.EXE 0x4446e1) */
-  | { t: "fault"; code: number; why: string }
+   *  more on the line after a statement (0x1b, TI.EXE 0x4446e1), or a syntax
+   *  fault such as a missing `(` on a `code` header (0x2, MDKitchen.exe 0x411919)
+   *  that fails even under untyped v5 (`always: true`) */
+  | { t: "fault"; code: number; why: string; always?: true }
   /** comment lines (`//`), other tolerated noise */
   | { t: "noop" };
 
