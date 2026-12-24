@@ -18,6 +18,12 @@
  * - Frame payloads: optional palette delta chunk, optional audio chunks
  *   (uncompressed PCM or Smacker 8/16-bit mono/stereo Huffman DPCM), and
  *   the 4×4 macroblock video bitstream (`mono`, `full`, `void`, `solid`).
+ *
+ * Credit: what is publicly known of the format is owed to the Smacker page of
+ * the MultimediaWiki (https://wiki.multimedia.cx/index.php/Smacker) and to
+ * FFmpeg's decoder (libavcodec/smacker.c, by Konstantin Shishkov, LGPL-2.1+).
+ * This file was written from knowledge of that format rather than read out of
+ * the DLL, and checked against the output of the `ffmpeg` program.
  */
 
 import type { DecodedAudio } from "./audio";
