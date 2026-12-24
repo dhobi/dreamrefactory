@@ -400,6 +400,10 @@ function registerColourAt(ctx: BuiltinCtx): void {
     const x = pointX(point) - session.stageOrigin.x;
     const y = pointY(point) - session.stageOrigin.y;
     if (x < 0 || y < 0 || x >= flat.width || y >= flat.height) return 0;
+    if (flat.rgba) {
+      const o = (y * flat.width + x) * 4;
+      return (flat.rgba[o] << 16) | (flat.rgba[o + 1] << 8) | flat.rgba[o + 2];
+    }
     const c = flat.pixels[y * flat.width + x] * 4;
     return (flat.palette[c] << 16) | (flat.palette[c + 1] << 8) | flat.palette[c + 2];
   });
