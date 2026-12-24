@@ -241,7 +241,7 @@ export const DF5_OPCODES: ReadonlyMap<number, string> = new Map([
   [16092, "singlebuffer"], [16093, "proppitch"], [16094, "proproll"],
   [16095, "propisfacer"], [16096, "actorpitch"], [16097, "actorroll"],
   [16098, "actorisfacer"], [16099, "propistrue3d"], [16100, "actoristrue3d"],
-  [16101, "cameraxyz"], [20122, "stagewidth"], [20123, "stageheight"],
+  [16101, "cameraxyz"], [16102, "appname"], [20122, "stagewidth"], [20123, "stageheight"],
   [20124, "isdebugging"], [20125, "countmenus"], [20126, "countitems"],
   [20127, "indextoitem"], [20128, "indextomenu"], [20129, "countpermanents"],
   [20130, "indextopermanent"], [20131, "actororder"], [20132, "proporder"],
