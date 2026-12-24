@@ -241,10 +241,19 @@ test("nodequality keeps a new detail and says so; sysparam answers the button an
   await call("nodequality");
   expect(changes).toBe(1);
   session.pointerButton = 2;
+  expect(await call("sysparam", 1)).toBe(64);
+  expect(await call("sysparam", 2)).toBe(16);
+  expect(await call("sysparam", 3)).toBe(16);
+  expect(await call("sysparam", 4)).toBe(200);
   expect(await call("sysparam", 7)).toBe(2);
+  expect(await call("sysparam", 8)).toBe(640);
+  expect(await call("sysparam", 9)).toBe(480);
   expect(await call("sysparam", 10)).toBe(32);
   expect(await call("sysparam")).toBe(0);
   // v5's sysparam id is v4's propspeed
+  expect(await call("propspeed", 4)).toBe(200);
+  expect(await call("propspeed", 8)).toBe(640);
+  expect(await call("propspeed", 9)).toBe(480);
   expect(await call("propspeed", 10)).toBe(32);
   expect(await call("propspeed")).toBe(0);
 });

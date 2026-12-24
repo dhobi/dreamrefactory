@@ -281,3 +281,38 @@ test("actordelete sends closeactor first (0x40190d), and a name no actor has is 
   expect(s.scheduler.isLoop("actor", "dagger 1")).toBe(false);
   expect(await errorOf(run(s, `\tactordelete ("dagger 2")`))).toBe(0xa);
 });
+
+test("makeloop accepts a bare handler call and delivers its caller-evaluated arguments (MDKitchen.exe 0x41bd4f)", async () => {
+  const s = bare();
+  s.interp.globals.set("log", "");
+  s.propScripts.set(
+    "stove",
+    script(
+      s,
+      `code arm ()\n` +
+        `\tlocal burner\n` +
+        `\tburner = 2\n` +
+        `\tmakeloop ("prop", me, cooked (burner, "hot"), 1)\n` +
+        `\tburner = 99\n` +
+        `endcode\n` +
+        `code cooked (slot, state)\n` +
+        `\tglobal log\n` +
+        `\tlog = log @ slot @ ":" @ state\n` +
+        `\tmakeloop ("prop", me, done (), 1)\n` +
+        `endcode\n` +
+        `code done ()\n` +
+        `\tglobal log\n` +
+        `\tlog = log @ "!done"\n` +
+        `endcode\n`,
+      "stove",
+    ),
+  );
+  // Arming must not execute cooked() eagerly; burner=2 is captured at makeloop time
+  await s.sendEvent("sendtoprop", "stove", "arm", [], "stove");
+  expect(s.interp.globals.get("log")).toBe("");
+  expect(s.scheduler.loops[0]).toMatchObject({ kind: "prop", name: "stove", handler: "cooked", args: [2, "hot"] });
+  await pass(s);
+  expect(s.interp.globals.get("log")).toBe("2:hot");
+  await pass(s);
+  expect(s.interp.globals.get("log")).toBe("2:hot!done");
+});

@@ -377,6 +377,11 @@ export class StageController {
     ];
     for (const lib of libs) {
       if (!lib?.script.codes.has(handler)) continue;
+      // Same re-entry guard as SessionEvents.buildEventChain: boot1 holds the
+      // top-level mousedown router, so a button region with no mousedown of its
+      // own must skip an already-running boot1.mousedown and fall through to
+      // boot2's default instead of recursing to depth 64.
+      if (this.session.interp.isRunning(lib, handler)) continue;
       const res = await this.session.interp.runHandler(lib, handler, args, {
         me: region.name,
         target: region.name,

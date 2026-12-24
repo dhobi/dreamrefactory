@@ -1,4 +1,4 @@
-import { toNum, toStr, truthy } from "../interp";
+import { ScriptError, toNum, toStr, truthy, type Value } from "../interp";
 import { pauseDepthOf } from "../pause";
 import { BuiltinCtx } from "./context";
 
@@ -18,8 +18,30 @@ export function registerTimingBuiltins(ctx: BuiltinCtx): void {
   r("delay", async (_i, [n]) => {
     await session.clock.sleep((toNum(n ?? 0) * 50) / 3);
   });
+  // Keep the plain builtin for direct calls, and register the special form so
+  // scripts can pass a bare user handler call whose arguments are evaluated in
+  // the caller's frame and delivered when the loop fires (MDKitchen.exe
+  // 0x41bd4f..0x41bf60, 0x410640 checks token kind 5 followed by `(`).
   r("makeloop", (_i, [kind, name, handler, period]) => {
     session.scheduler.makeLoop(toStr(kind ?? ""), toStr(name ?? ""), toStr(handler ?? ""), toNum(period ?? 1));
+  });
+  ctx.interp.registerSpecial("makeloop", async (ip, argExprs, frame) => {
+    const kind = argExprs[0] ? toStr(await ip.evalExpr(argExprs[0], frame)) : "";
+    const name = argExprs[1] ? toStr(await ip.evalExpr(argExprs[1], frame)) : "";
+    const hExpr = argExprs[2];
+    let handler = "";
+    let args: Value[] | undefined;
+    if (hExpr?.t === "call" && hExpr.id === undefined) {
+      handler = hExpr.name;
+      if (hExpr.args.length) args = await ip.evalArgs(hExpr.args, frame);
+    } else if (hExpr) {
+      handler = toStr(await ip.evalExpr(hExpr, frame));
+    }
+    const periodVal = argExprs[3] ? await ip.evalExpr(argExprs[3], frame) : undefined;
+    if (ip.typed && periodVal !== undefined && typeof periodVal !== "number") {
+      throw new ScriptError(0xe, `makeloop: argument 4 wants an integer, got ${JSON.stringify(periodVal)}`);
+    }
+    session.scheduler.makeLoop(kind, name, handler, toNum(periodVal ?? 1), args);
   });
   r("stoploop", (_i, [kind, name]) => session.scheduler.stopLoop(toStr(kind ?? ""), toStr(name ?? "")));
   /**

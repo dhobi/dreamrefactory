@@ -12,7 +12,7 @@ import { SoundChannelsV1 } from "./sound-channels-v1";
 import { SoundChannelsV4 } from "./sound-channels-v4";
 import { SoundChannelsV5 } from "./sound-channels-v5";
 import type { GameSession } from "./session";
-import { ScriptError, type ScriptInstance } from "./interp";
+import { ScriptError, type ScriptInstance, type Value } from "./interp";
 
 /** TI.EXE's fixed table size for walks (the loops' are a {@link SchedulerRules}, the crickets' crickets.ts's) */
 const MAX_WALKS = 16;
@@ -81,6 +81,8 @@ export interface GameLoop {
   kind: string;
   name: string;
   handler: string;
+  /** arguments captured at `makeloop` time from a bare call (MDKitchen.exe 0x41be1a) */
+  args?: Value[];
   count: number;
   /** the count it was armed with, in passes — nothing special about 1 (0x442950) */
   period: number;
@@ -198,7 +200,7 @@ export class Scheduler {
   }
 
   /** makeloop: (kind, name) identity — replaces an existing loop */
-  makeLoop(kind: string, name: string, handler: string, period: number): void {
+  makeLoop(kind: string, name: string, handler: string, period: number, args?: Value[]): void {
     this.stopLoop(kind, name);
     if (this.loops.length >= this.loopSlots) {
       // RedJack.exe's is error 0x23 (0x41bfa1); TI.EXE's table full is not read
@@ -236,6 +238,7 @@ export class Scheduler {
        * through callbacks like that one.
        */
       handler: Scheduler.loopHandlerName(handler),
+      ...(args?.length ? { args } : {}),
       count: Math.max(1, period),
       period: Math.max(1, period),
       paused: false,
@@ -1317,7 +1320,7 @@ export class Scheduler {
         // caller/target = the loop's own target: a prop loop handler resolved on
         // the shop main dispatches by `target` (TAOOT's fusebox fuseoff/fuseon run
         // loops do propview(target,…)), so it must be the prop name, not a marker.
-        await this.session.sendEvent(cmd, target, l.handler, [], target);
+        await this.session.sendEvent(cmd, target, l.handler, l.args ?? [], target);
       } catch (e) {
         this.session.onLog(`loop ${l.kind}/${l.name}.${l.handler}: ${(e as Error).message}`);
         throw e; // a pass stops on it
