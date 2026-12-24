@@ -21,7 +21,7 @@ const set = readSetFile(data);
 mkdirSync(outDir, { recursive: true });
 
 console.log(`Set name:        ${set.setName}`);
-console.log(`Containers:      ${set.file.header.containerCount} (type ${set.file.header.type})`);
+console.log(`Containers:      ${set.file.header.containerCount} (${set.file.header.free.length} freed)`);
 console.log(`Viewport:        ${set.viewPortWidth}x${set.viewPortHeight}`);
 console.log(`Map:             ${set.mapWidth}x${set.mapHeight} (light @${set.mapLight}, dark @${set.mapDark})`);
 console.log(`Default start:   scene "${set.defaultSceneName}", view "${set.defaultViewName}"`);

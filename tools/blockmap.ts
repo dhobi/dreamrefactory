@@ -842,7 +842,7 @@ function buildMap(path: string, bytes: Uint8Array): ByteMapData {
       size: HEADER_SIZE,
       kind: "structure",
       label: "file header",
-      detail: `1024 fixed bytes, six of whose fields the engine reads — here: ${file.header.containerCount} containers, type ${file.header.type}`,
+      detail: `1024 fixed bytes, six of whose fields the engine reads — here: ${file.header.containerCount} containers, ${file.header.free.length} freed numbers`,
     },
     {
       at: HEADER_SIZE,

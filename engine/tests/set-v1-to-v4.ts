@@ -23,7 +23,7 @@ const move = (from: [number, number, number], to: [number, number, number], fram
 
 function room(transitions: V1Transition[], extra: Partial<SetFileV1> = {}): SetFileV1 {
   return {
-    file: { header: { fourCC: 0, fileSize: 0, containerCount: 0, type: 0, gapWhere: 0 }, containers: [], headerRaw: new Uint8Array(0) } as never,
+    file: { header: { fourCC: 0, fileSize: 0, containerCount: 0, free: [] }, containers: [], headerRaw: new Uint8Array(0) } as never,
     version: 1,
     setName: "town",
     cluts: [],

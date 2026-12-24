@@ -88,9 +88,9 @@ export class ContainerBuilder {
   }
 
   /**
-   * A dummy "gap" container. The shipped files carry them and the reader has a
-   * path for them (a type-0 container whose position is 0), so a builder that can
-   * emit one lets the round-trip tests cover that path.
+   * A dummy "gap" container: a number with nothing behind it. The shipped files
+   * carry them, chained as free numbers (DFFileHeader.free); this one is the plain
+   * kind the reader also takes, a slot of 0 that no free list names.
    */
   gap(): ContainerRef {
     this.containers.push({ id: this.containers.length, data: new Uint8Array(8), gap: true });
@@ -108,8 +108,7 @@ export class ContainerBuilder {
         fourCC: FOURCC,
         fileSize: 0, // the writer patches it
         containerCount: this.containers.length,
-        type: 0,
-        gapWhere: 0,
+        free: [],
       },
       containers: this.containers,
       headerRaw: new Uint8Array(1024),

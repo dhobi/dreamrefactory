@@ -132,14 +132,25 @@ Immediately after the header is the **position table**: `containerCount`
 32-bit offsets, one per container, each pointing at where that container
 begins in the file.
 
-Some entries are **gaps** — placeholder drawers with nothing in them. How a
-gap is detected depends on the file's `type`:
+Some entries are **gaps** — drawer numbers with no drawer behind them. The
+engine never renumbers: deleting a container puts its number on a list, and the
+next new container takes it off again. The list is threaded through the position
+table itself:
 
-- **type 0** (normal): an entry is a gap if its offset points inside the
-  header (≤ 1024) — i.e. it doesn't point at real data.
-- **type 1 / type 2**: the gap is at the specific index named by `gapWhere`
-  (type 2 marks two adjacent indices). This lets a file reserve a drawer
-  number without storing anything for it.
+- the header's `freeCount` says how many numbers are free, and `firstFree` which
+  one was freed last;
+- a free number's slot holds the **next free number** instead of a file offset,
+  and the last one holds 0.
+
+So a file that says `freeCount` 2, `firstFree` 8, with 6 in slot 8 and 0 in slot
+6, has no container #6 and no container #8 — and does have a #7. That is
+`dic.shop`, one of the recipe cards of *My Disney Kitchen* (DreamFactory 5), and
+its executable is where the rule was read: `MDKitchen.exe` 0x48f0a0 frees a
+number, 0x48ee90 takes one back. The reader follows the list rather than looking
+for small offsets, because a file can hold more than 1024 containers and a free
+number past 1024 would look like a place in the file. It does also take a slot
+that points inside the header (≤ 1024) as a gap when no list names it, which is
+what the port's own builders write.
 
 The reader represents a gap as an empty container so that **container indices
 stay stable** — container #7 is always #7, whether or not #5 was a gap. That
