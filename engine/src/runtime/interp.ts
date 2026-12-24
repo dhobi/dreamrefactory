@@ -705,8 +705,14 @@ export class Interpreter {
             // leave them in the session for the rest of the game: a save
             // complaining about 37 variables it cannot store (#85), and a script
             // reading last time's value of a puzzle that has been reset.
-            this.globals.delete(n);
-            this.permanents.delete(n.toLowerCase());
+            //
+            // A `permanent` is not its to drop: MDKitchen.exe keeps the two in
+            // separate blocks, and this one looks only in the globals'.
+            if (!this.permanents.has(n.toLowerCase())) this.globals.delete(n);
+          } else if (st.kind === "dumppermanent") {
+            // ...and the other way about: only a `permanent` goes, and a plain
+            // global of that name stays.
+            if (this.permanents.delete(n.toLowerCase())) this.globals.delete(n);
           } else if (st.kind === "dumplocal") {
             // the local twin of dumpglobal: DF.EXE's 0x403a87 / MDKitchen.exe
             // 0x412ac0 hands the names to the same deleter with the frame's

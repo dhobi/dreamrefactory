@@ -36,7 +36,7 @@ export type Stmt =
    * `global "q" @ me`, `dumpglobal ("name")`, `dumpglobal (oldtheme)`
    * (MDKitchen.exe 0x412970, 0x412ac0, 0x410600, 0x4105b0).
    */
-  | { t: "decl"; kind: "global" | "permanent" | "local" | "dumpglobal" | "dumplocal"; names: (string | Expr)[] }
+  | { t: "decl"; kind: "global" | "permanent" | "local" | "dumpglobal" | "dumppermanent" | "dumplocal"; names: (string | Expr)[] }
   | { t: "assign"; name: string; value: Expr; index?: Expr }
   | { t: "callstmt"; call: CallExpr }
   /**

@@ -116,7 +116,7 @@ class ExprFault extends ParseError {
   }
 }
 
-/** which declaration a declaring opcode makes — `dumppermanent` drops like `dumpglobal` */
+/** which declaration a declaring opcode makes */
 function declKind(id: number): Extract<Stmt, { t: "decl" }>["kind"] {
   switch (id) {
     case OP.GLOBAL:
@@ -126,8 +126,9 @@ function declKind(id: number): Extract<Stmt, { t: "decl" }>["kind"] {
     case OP.LOCAL:
       return "local";
     case OP.DUMPGLOBAL:
-    case OP.DUMPPERMANENT:
       return "dumpglobal";
+    case OP.DUMPPERMANENT:
+      return "dumppermanent";
     default:
       return "dumplocal";
   }

@@ -156,6 +156,30 @@ test("computed names work for `local` and `dumplocal` in both v4 and v5, and `du
   }
 });
 
+test("`dumpglobal` leaves a permanent alone, and `dumppermanent` leaves a plain global alone", async () => {
+  // MDKitchen.exe keeps globals and permanents in separate blocks; each command
+  // looks only in its own.
+  const s = session(true);
+  const decl = (id: number, name: string, value: string): Token[] => [
+    { kind: "op", id, name }, { kind: "str", value }, { kind: "break", indent: 1 },
+  ];
+  const toks: Token[] = [
+    { kind: "op", id: 4001, name: "code" }, { kind: "var", name: "go" },
+    { kind: "op", id: 4018, name: "(" }, { kind: "op", id: 4019, name: ")" },
+    { kind: "break", indent: 1 },
+    ...decl(4030, "permanent", "Keep"),
+    ...decl(4002, "global", "plain"),
+    ...decl(4029, "dumpglobal", "keep"),
+    ...decl(4031, "dumppermanent", "plain"),
+    { kind: "op", id: 4004, name: "endcode" },
+    { kind: "break", indent: 0 },
+  ];
+  await s.interp.runHandler(new ScriptInstance("perm", parseScript(toks)), "go", [], { me: "oven", target: "" });
+  expect(s.interp.globals.has("keep")).toBe(true);
+  expect(s.interp.permanents.has("keep")).toBe(true);
+  expect(s.interp.globals.has("plain")).toBe(true);
+});
+
 test("stray operator typo (`if (-1 = = …)`) keeps the container and raises 0xe only when reached", async () => {
   // MAC.shop #52's exact shape: a typo inside one branch, with more branches
   // and later handlers in the same script container.
