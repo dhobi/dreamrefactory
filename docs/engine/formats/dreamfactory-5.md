@@ -18,6 +18,26 @@ page:
 The one format that is new rather than moved, the room, has
 [its own page](sett.md).
 
+## Repacking the disc archives
+
+In the 111 *My Disney Kitchen* PC archives the type and creator at `+0x20`
+are `POHSDP5D`, `KARTTS5D`, `EVOMEM5D`, `GATSPF5D` or `TOOBTR5D` in file
+order. The field at `+0x10` gives the position table capacity in slots,
+rounded up to a multiple of 128. The count at `+0x14` includes live
+and deleted slots. The first record can start at `1024 + 4 × capacity`.
+Each record occupies whole 64-byte blocks, including its eight-byte
+header. The stored length counts only the payload.
+
+`writeContainerFile` preserves that reservation for these tags, growing
+it when necessary. A repack keeps the deleted slot numbers and their
+reuse order. It clears the old free-space total at `+8`, extent count at
+`+0x0c` and active extent entries at `+0x200` because it has packed the
+records together. The generic layout for other tags is unchanged.
+
+The repacks were reopened with this reader and Game Extractor. The
+original PC game's handling of edited archives remains untested. This
+library round trip leaves v5 stage export disabled in the editor.
+
 ## The 24-byte prefix
 
 | Offset | Bytes | |
@@ -49,7 +69,7 @@ the rip:
 | `.shop` | SHOP, PROP, VIEW, SPRI, scripts |
 | `.cast` | CAST, ACTO, POSE, SPRI, SOUN, scripts |
 | `.pupp` | PHED, PLYR, TALK, PAGE, BASE, FRMR, SPRI, SOUN, scripts |
-| `.stag` | STAG, FLAT, STEP, scripts |
+| `.stag` | STAG, FLAT, STEP, TILE, scripts |
 | `.trak` | SHED, SSND, STHM, SOUN |
 
 **A shop and a cast are one format.** CAST, ACTO and POSE are SHOP, PROP and
@@ -162,13 +182,31 @@ room.
   312-byte lines from 0x70. TALK, PAGE and BASE are v4's to the byte; FRMR is
   v4's 82-byte records behind a 22-byte header.
 
-## The stage (STAG, FLAT)
+## The stage (STAG, FLAT, TILE)
 
 No stage palette: each flat's picture brings its own. The fields past the old
 palette close up, so the stage's name is at 0x40, its flat count at 0x50 and the
 flats from 0x54. A flat record is 50 bytes, v4's 46 with four more after its
 first word. A FLAT container has its region count straight after the prefix, and
 each region is v4's with eight bytes more in front.
+
+A stage can also be **tiled**, which is how *My Disney Kitchen* builds its
+2400×480 scrolling kitchen (`kitchen.stag`) and its 640×480 sign-in screen
+(`signin.stag`). Four i16 fields right after the STAG prefix describe the grid:
+rows at 0x18, columns at 0x1a, tile height at 0x1c, tile width at 0x1e, with the
+full stage width and height at 0x30 and 0x32 (`MDKitchen.exe` `0x412dc2`..
+`0x412dfb`). Whenever there is more than one row or column (`0x4159c3`,
+`0x416b63`), each flat's `locationFrame` points to a **TILE** container instead
+of a STEP:
+
+| Offset | Type | |
+|---|---|---|
+| 0x1c | i32 | tile count |
+| 0x20 + 28·i | {i32 0, i32 0, i16 row, i16 col, i32 stepLoc, i16 top, left, bottom, right, i32 size} | each tile's STEP container and rectangle |
+
+Tiles in the same flat carry distinct 256-colour palettes, so the joined flat is
+decoded directly to true-colour RGBA and drawn at the stage's `stageorigin`
+(`0x416730`).
 
 ## The film (`.move`)
 

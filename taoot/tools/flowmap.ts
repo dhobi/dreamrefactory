@@ -125,6 +125,8 @@ function exprToStr(e: Expr): string {
       return e.op === "not" ? `not ${exprToStr(e.e)}` : `-${exprToStr(e.e)}`;
     case "bin":
       return `${exprToStr(e.l)} ${e.op} ${exprToStr(e.r)}`;
+    case "fault":
+      return `<fault:${e.code}>`;
   }
 }
 
@@ -264,8 +266,9 @@ function harvest(stmts: Stmt[]): void {
   for (const s of stmts) {
     switch (s.t) {
       case "decl":
-        if (s.kind === "global" || s.kind === "dumpglobal")
-          for (const n of s.names) globalDecls.add(n);
+        if (s.kind === "global" || s.kind === "dumpglobal") {
+          for (const n of s.names) if (typeof n === "string") globalDecls.add(n);
+        }
         break;
       case "assign":
         if (isLiteral(s.value)) {

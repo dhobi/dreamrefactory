@@ -57,7 +57,7 @@ import { readCstFile } from "@dreamfactory/engine/df/cst";
 import { readSndFile } from "@dreamfactory/engine/df/snd";
 import { readSaveFile } from "@dreamfactory/engine/df/savegame";
 import { v1Index } from "@dreamfactory/engine/df/savegame-v1";
-import { readStgFile, readStgRegions } from "@dreamfactory/engine/df/stg";
+import { isV5Tile, readStgFile, readStgRegions, readStgTiles } from "@dreamfactory/engine/df/stg";
 import { readAudioHeader } from "@dreamfactory/engine/df/audio";
 import { readBankTables } from "@dreamfactory/engine/df/banks";
 import type { MovFile } from "@dreamfactory/engine/df/mov";
@@ -317,12 +317,31 @@ function annotateStg(data: Uint8Array): { roles: Roles; note: string } {
   });
 
   for (const flat of stg.flats) {
-    claim(roles, flat.locationFrame, {
-      kind: "media",
-      via: 0,
-      label: `picture of flat "${flat.name}"`,
-      detail: `the ${flat.width}×${flat.height} image this UI layer draws`,
-    });
+    const frameData = stg.file.containers[flat.locationFrame]?.data;
+    if (frameData && isV5Tile(frameData)) {
+      const tiles = readStgTiles(frameData);
+      claim(roles, flat.locationFrame, {
+        kind: "data",
+        via: 0,
+        label: `tile table of flat "${flat.name}"`,
+        detail: `${tiles.length} tiles making up the ${flat.width}×${flat.height} image`,
+      });
+      for (const tile of tiles) {
+        claim(roles, tile.location, {
+          kind: "media",
+          via: flat.locationFrame,
+          label: `tile (${tile.row},${tile.col}) of "${flat.name}"`,
+          detail: `${tile.right - tile.left}×${tile.bottom - tile.top} STEP at (${tile.left},${tile.top})`,
+        });
+      }
+    } else {
+      claim(roles, flat.locationFrame, {
+        kind: "media",
+        via: 0,
+        label: `picture of flat "${flat.name}"`,
+        detail: `the ${flat.width}×${flat.height} image this UI layer draws`,
+      });
+    }
     claim(roles, flat.locationScript, {
       kind: "script",
       via: 0,
@@ -842,7 +861,7 @@ function buildMap(path: string, bytes: Uint8Array): ByteMapData {
       size: HEADER_SIZE,
       kind: "structure",
       label: "file header",
-      detail: `1024 fixed bytes, six of whose fields the engine reads — here: ${file.header.containerCount} containers, type ${file.header.type}`,
+      detail: `1024 fixed bytes, six of whose fields the engine reads — here: ${file.header.containerCount} containers, ${file.header.free.length} freed numbers`,
     },
     {
       at: HEADER_SIZE,

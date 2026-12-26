@@ -355,7 +355,9 @@ export class SessionBoot {
     const declare = (stmts: Stmt[]): void => {
       for (const st of stmts) {
         if (st.t === "decl" && st.kind === "global") {
-          for (const n of st.names) if (!this.session.interp.globals.has(n)) this.session.interp.globals.set(n, 0);
+          for (const n of st.names) {
+            if (typeof n === "string" && !this.session.interp.globals.has(n)) this.session.interp.globals.set(n, 0);
+          }
         }
         for (const inner of [
           "body" in st ? st.body : undefined,

@@ -1,8 +1,21 @@
 import { FrameBuffer, decodeFrame, paletteToRGBA } from "../df/image";
 import { decodeFrameV5, isV5Frame, paletteV5 } from "../df/image-v5";
-import { StgFile, StgRegion, readStgFile, readStgRegions } from "../df/stg";
+import { StgFile, StgRegion, decodeTiledV5, isV5Tile, readStgFile, readStgRegions } from "../df/stg";
 import { Frame, ScriptInstance, Value, toStr } from "./interp";
 import type { GameSession } from "./session";
+
+/**
+ * Decoded stage flat picture. Indexed stages carry `pixels` + `palette`; a
+ * DreamFactory 5 tiled stage (`TILE` container, whose `STEP` tiles each carry
+ * their own palette) sets `rgba` to the joined true-colour image.
+ */
+export interface FlatImage {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  palette: Uint8ClampedArray;
+  rgba?: Uint8ClampedArray;
+}
 
 /**
  * The STG "stage" layer: full-screen 2D UI layers (flats) with their own
@@ -31,10 +44,7 @@ export class StageController {
   constructor(private readonly session: GameSession) {}
 
   stageFile: StgFile | null = null;
-  private readonly flatImageCache = new Map<
-    string,
-    { pixels: Uint8Array; width: number; height: number; palette: Uint8ClampedArray }
-  >();
+  private readonly flatImageCache = new Map<string, FlatImage>();
   private readonly regionCache = new Map<string, StgRegion[]>();
 
   /** engine primitive: load an STG stage and activate its first flat */
@@ -239,7 +249,7 @@ export class StageController {
    * `currentFlat` because `gotoFlat` has already moved that on by the time
    * anything asks to be painted.
    */
-  private outgoing: { pixels: Uint8Array; width: number; height: number } | null = null;
+  private outgoing: FlatImage | null = null;
 
   /** engine primitive: switch the active flat (gotoflat) — by name or index */
   async gotoFlat(name: string): Promise<void> {
@@ -367,6 +377,11 @@ export class StageController {
     ];
     for (const lib of libs) {
       if (!lib?.script.codes.has(handler)) continue;
+      // Same re-entry guard as SessionEvents.buildEventChain: boot1 holds the
+      // top-level mousedown router, so a button region with no mousedown of its
+      // own must skip an already-running boot1.mousedown and fall through to
+      // boot2's default instead of recursing to depth 64.
+      if (this.session.interp.isRunning(lib, handler)) continue;
       const res = await this.session.interp.runHandler(lib, handler, args, {
         me: region.name,
         target: region.name,
@@ -535,9 +550,7 @@ export class StageController {
    * or whose predecessor is not in this stage, so a two-component flat keeps the
    * behaviour below.
    */
-  private deltaBase(
-    name: string,
-  ): { pixels: Uint8Array; width: number; height: number } | null {
+  private deltaBase(name: string): FlatImage | null {
     // three components: `A.B.n`. Two would match the frame number itself
     // (`i0001.605` -> "i0001" and 605), which would chain every flat in the file
     // backwards through its neighbours.
@@ -548,9 +561,7 @@ export class StageController {
     return this.flatImage(previous);
   }
 
-  flatImage(
-    name = this.session.currentFlat,
-  ): { pixels: Uint8Array; width: number; height: number; palette: Uint8ClampedArray } | null {
+  flatImage(name = this.session.currentFlat): FlatImage | null {
     const stg = this.stageFile;
     if (!stg || name === "none") return null;
     const target = name === this.session.currentFlat ? name : this.resolveFlat(name);
@@ -560,6 +571,21 @@ export class StageController {
       const flat = stg.flats.find((f) => f.name === target);
       if (!flat) return null;
       try {
+        const art = stg.file.containers[flat.locationFrame].data;
+        // A DreamFactory 5 tiled flat (`TILE` container): each tile is a STEP
+        // with its own 256-colour palette, so join into one true-colour image.
+        if (stg.version === 5 && isV5Tile(art)) {
+          const tiled = decodeTiledV5(stg.file, art, flat.width || stg.screen.width, flat.height || stg.screen.height);
+          img = {
+            pixels: new Uint8Array(0),
+            width: tiled.width,
+            height: tiled.height,
+            palette: new Uint8ClampedArray(256 * 4),
+            rgba: tiled.rgba,
+          };
+          this.flatImageCache.set(key, img);
+          return img;
+        }
         /**
          * Decode into a buffer holding the flat that is ON SCREEN, not a blank
          * one — because a flat's art may be a DELTA against it.
@@ -587,14 +613,13 @@ export class StageController {
          */
         const fb = new FrameBuffer();
         const under = this.deltaBase(target) ?? this.outgoing;
-        if (under) {
+        if (under && !under.rgba) {
           // `ensure` FIRST: a fresh FrameBuffer's `pixels` is zero-length until it
           // is sized, so seeding before this writes nothing at all and the delta
           // still lands on an empty screen.
           fb.ensure(under.width, under.height);
           fb.pixels.set(under.pixels.subarray(0, Math.min(under.pixels.length, fb.pixels.length)));
         }
-        const art = stg.file.containers[flat.locationFrame].data;
         // a v5 flat is a v5 picture, and brings its own palette (image-v5.ts)
         const v5 = stg.version === 5 && isV5Frame(art);
         const d = v5 ? decodeFrameV5(art, fb) : decodeFrame(art, fb);

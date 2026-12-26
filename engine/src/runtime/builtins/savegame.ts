@@ -1,4 +1,5 @@
 import { toStr } from "../interp";
+import { LoopSaveError } from "../saveload-v5-tables";
 import type { GameSession } from "../session";
 import { BuiltinCtx } from "./context";
 
@@ -40,7 +41,15 @@ export function registerSaveGameBuiltins(ctx: BuiltinCtx): void {
       await session.onNoteDialog("Can't save game while travelling on road.");
       return 0;
     }
-    const bytes = session.snapshotSave(toStr(version ?? ""));
+    let bytes: Uint8Array | null;
+    try {
+      bytes = session.snapshotSave(toStr(version ?? ""));
+    } catch (e) {
+      if (!(e instanceof LoopSaveError)) throw e;
+      log(`savegame: ${e.message}`);
+      await session.onNoteDialog(`Can't save game. ${e.message}`);
+      return 0;
+    }
     if (!bytes) {
       log("savegame: nothing to save (no base save/template)");
       return 0;

@@ -15,15 +15,99 @@
  */
 import { pstrAt, writePstrAt } from "../df/binary";
 import { TABLE } from "../df/savegame-v5";
+import { isLogic, truthy, type Value } from "./interp";
 import type { GameSession } from "./session";
 
 const put16 = (d: Uint8Array, off: number, s: string): void => writePstrAt(d, off, s, 15);
+
+/** format one loop argument as MDKitchen.exe 0x422c50 writes it into the +0x1e call string */
+function formatLoopArg(v: Value): string {
+  if (typeof v === "string") return `"${v}"`;
+  if (isLogic(v)) return truthy(v) ? "true" : "false";
+  return String(v);
+}
+
+function parseLoopScalar(tok: string): Value | null {
+  const lower = tok.toLowerCase();
+  if (lower === "true") return 1;
+  if (lower === "false") return 0;
+  if (!/^[+-]?\d+$/.test(tok)) return null;
+  const num = Number(tok);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+/** A quoted argument can contain commas, parentheses and significant spaces. */
+function readLoopArg(text: string): { value: Value; rest: string } | null {
+  if (text.startsWith('"')) {
+    const end = text.indexOf('"', 1);
+    if (end < 0) return null;
+    return { value: text.slice(1, end), rest: text.slice(end + 1).trimStart() };
+  }
+  const comma = text.indexOf(",");
+  const end = comma < 0 ? text.length : comma;
+  const value = parseLoopScalar(text.slice(0, end).trim());
+  if (value === null) return null;
+  return { value, rest: text.slice(end) };
+}
+
+/** Read a v5 call, also accepting the older bare handler form. */
+function parseLoopCall(raw: string): { handler: string; args?: Value[] } | null {
+  const trimmed = raw.trim();
+  const open = trimmed.indexOf("(");
+  const handler = open < 0 ? trimmed : trimmed.slice(0, open).trimEnd();
+  if (!handler || /[)",]/.test(handler)) return null;
+  if (open < 0) return { handler };
+  if (!trimmed.endsWith(")")) return null;
+  let rest = trimmed.slice(open + 1, -1).trim();
+  if (!rest) return { handler };
+  const args: Value[] = [];
+  for (;;) {
+    const arg = readLoopArg(rest);
+    if (!arg) return null;
+    args.push(arg.value);
+    if (!arg.rest) return { handler, args };
+    if (!arg.rest.startsWith(",")) return null;
+    rest = arg.rest.slice(1).trimStart();
+  }
+}
 
 // ---- loops (LOO*, 64 × 0x9e) ------------------------------------------------------
 
 /** `makeloop`'s kinds as the engine numbers them (0x41bc00); there is no set kind */
 const LOOP_KIND: Record<string, number> = { actor: 1, prop: 2, scene: 3, flat: 4 };
 const KIND_NAME = ["", "actor", "prop", "scene", "flat"];
+
+/** A live loop cannot be represented by the fixed fields of a v5 save. */
+export class LoopSaveError extends Error {}
+
+const CALL_LIMIT = 127;
+const TARGET_LIMIT = 15;
+const latin1 = (s: string): boolean => Array.from(s).every((c) => c.charCodeAt(0) <= 0xff);
+
+/**
+ * writePstrAt truncates and substitutes non-Latin-1 characters. Either can
+ * change the callback. No escape for a quote in a string argument is known.
+ */
+function loopStatement(name: string, handler: string, args: Value[] = []): string {
+  const detail = `Loop on ${name} calling ${handler}`;
+  if (name.length > TARGET_LIMIT || !latin1(name)) {
+    throw new LoopSaveError(`${detail} needs a target that fits in ${TARGET_LIMIT} Latin-1 bytes.`);
+  }
+  if (!handler || handler.trim() !== handler || /[()",]/.test(handler)) {
+    throw new LoopSaveError(`${detail} needs a plain handler name.`);
+  }
+  if (args.some((v) => typeof v === "string" && v.includes('"'))) {
+    throw new LoopSaveError(`${detail} has a double quote in a string argument.`);
+  }
+  if (args.some((v) => typeof v === "number" && !Number.isSafeInteger(v))) {
+    throw new LoopSaveError(`${detail} has a number that cannot be saved as an integer.`);
+  }
+  const call = `${handler}(${args.map(formatLoopArg).join(",")})`;
+  if (call.length > CALL_LIMIT || !latin1(call)) {
+    throw new LoopSaveError(`${detail} must fit in ${CALL_LIMIT} Latin-1 bytes.`);
+  }
+  return call;
+}
 
 export function encodeLoops(session: GameSession): Uint8Array {
   const { slots, stride } = TABLE.loops;
@@ -36,6 +120,7 @@ export function encodeLoops(session: GameSession): Uint8Array {
       session.onLog(`savegame: a ${l.kind} loop on ${l.name} has no place in a RedJack save — left out`);
       continue;
     }
+    const call = loopStatement(l.name, l.handler, l.args);
     const at = slot++ * stride;
     v.setInt16(at + 0x00, 1, true);
     v.setInt16(at + 0x02, l.paused ? Math.max(1, l.pauseDepth ?? 1) : 0, true);
@@ -45,10 +130,15 @@ export function encodeLoops(session: GameSession): Uint8Array {
     v.setInt32(at + 0x06, timed ? Math.max(1, l.deadline ?? 1) : 0, true);
     v.setInt32(at + 0x0a, timed ? 0 : Math.max(1, l.count), true);
     put16(out, at + 0x0e, l.name);
-    // the handler as the statement the service sends (`"<name>", <handler>`)
-    writePstrAt(out, at + 0x1e, `${l.handler}()`, 127);
+    writePstrAt(out, at + 0x1e, call, CALL_LIMIT);
   }
   return out;
+}
+
+function readLoopStatement(bytes: Uint8Array, at: number) {
+  // A damaged length byte must not read through into the next field or slot.
+  if (bytes[at + 0x0e] > TARGET_LIMIT || bytes[at + 0x1e] > CALL_LIMIT) return null;
+  return parseLoopCall(pstrAt(bytes, at + 0x1e));
 }
 
 export function decodeLoops(session: GameSession, bytes: Uint8Array): void {
@@ -62,9 +152,13 @@ export function decodeLoops(session: GameSession, bytes: Uint8Array): void {
     // a timed loop's deadline is meaningless in another process and is zeroed
     // on load, which leaves its pass count, 0: it fires on the first pass
     const passes = v.getInt32(at + 0x06, true) ? 0 : v.getInt32(at + 0x0a, true);
+    const parsed = readLoopStatement(bytes, at);
+    if (!parsed) {
+      session.onLog(`opengame: invalid loop in slot ${i} — left out`);
+      continue;
+    }
     const name = pstrAt(bytes, at + 0x0e);
-    // as the statement the engine stores; restoreLoop takes the name out of it
-    session.scheduler.restoreLoop(kind, name, pstrAt(bytes, at + 0x1e), passes);
+    session.scheduler.restoreLoop(kind, name, parsed.handler, passes, 0, parsed.args);
     const l = session.scheduler.loops.at(-1);
     const pause = v.getInt16(at + 0x02, true);
     if (l && pause > 0) {

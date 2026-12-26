@@ -20,8 +20,8 @@ test("a handler needs a name and names for its parameters", () => {
   expect(() => parse(lines("code go (5)", "endcode"))).toThrow("expected parameter name");
 });
 
-test("declarations and for loops need a variable", () => {
-  expect(() => parse(lines("global 5"))).toThrow("expected name after global");
+test("empty declarations and non-variable for loops are refused", () => {
+  expect(() => parse(lines("global"))).toThrow("unexpected line break in expression");
   expect(() => parse(lines("for 5 = 1 to 2", "endfor"))).toThrow("expected for-loop variable");
 });
 

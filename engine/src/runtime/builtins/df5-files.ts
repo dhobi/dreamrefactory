@@ -224,16 +224,28 @@ function registerTextFile(ctx: BuiltinCtx): void {
   /** a file's bytes, from the hard disk or, by its name, from the disc it is on */
   const readFile = async (path: string): Promise<Uint8Array | null> => {
     const st = disk().stat(path);
-    if (!st || st.busy) return null;
-    const hd = disk().hdFile(path);
-    if (hd?.bytes) return hd.bytes;
-    const onDisc = hd ? hd.copyOf : disk().discFile(path);
-    if (!onDisc) return null;
-    // the file index is by basename (a disc's one repeated name, death.move,
-    // is served from the mounted disc)
-    const base = onDisc.split("/").pop()!;
-    if (!session.files(base)) await session.ensureFile(base);
-    return session.files(base);
+    if (st) {
+      if (st.busy) return null;
+      const hd = disk().hdFile(path);
+      if (hd?.bytes) return hd.bytes;
+      const onDisc = hd ? hd.copyOf : disk().discFile(path);
+      if (!onDisc) return null;
+      // the file index is by basename (a disc's one repeated name, death.move,
+      // is served from the mounted disc)
+      const base = onDisc.split("/").pop()!;
+      if (!session.files(base)) await session.ensureFile(base);
+      return session.files(base);
+    }
+    // A bare filename with no volume or path separator (e.g. bootfile's
+    // `if fileexists ("MDKitchen.ini") opentextfile ("MDKitchen.ini")`): on
+    // Windows CWD is the bootfile's folder, so fall back to the game's file
+    // provider the same way `fileexists` does (case-insensitive).
+    if (!/[:/\\]/.test(path)) {
+      const lower = path.toLowerCase();
+      if (!session.files(path) && !session.files(lower)) await session.ensureFile(lower);
+      return session.files(path) ?? session.files(lower);
+    }
+    return null;
   };
 
   let text = "";

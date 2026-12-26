@@ -498,6 +498,14 @@ object of that kind (`0x41c076..0x41c0b3`):
 
 A handler that wants to repeat has to call `makeloop` again.
 
+The port writes captured arguments into that statement and restores them
+before the loop is dispatched. Commas and parentheses inside a quoted
+string belong to that argument. No escaping rule for an embedded double
+quote has been verified. The save command explains the problem and stops
+before download if a loop would require one, a non-integer number, or a
+target or statement that cannot fit its Latin-1 field. Loading a malformed
+statement logs the slot and skips it. Other slots are still restored.
+
 **The `+6` zeroed on load is the tick deadline.** Ticks count from the
 process's first call to `0x469f80`, so they mean nothing in another session.
 Zeroing it moves a timed loop onto the pass counter, which is 0, so it fires
