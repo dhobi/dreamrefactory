@@ -7,6 +7,7 @@
  * Uses synthetic Smacker fixtures; needs no game data.
  */
 import { describe, expect, test } from "vitest";
+import { buildMovBytes } from "@dreamfactory/engine/df/mov-build";
 import { decodeSmk, parseSmkHeader } from "@dreamfactory/engine/df/smk";
 import type { DecodedAudio } from "@dreamfactory/engine/df/audio";
 import { NullAudioSink, type AudioChannel, type AudioSink, type PlayHandle, type PlayOpts } from "@dreamfactory/engine/runtime/audio";
@@ -656,6 +657,65 @@ describe("plugin('playsmacker') + ScreenDirector / MoviePlayer", () => {
     expect(dir.movies.frame!.pixels[0]).toBe(1);
     dir.movies.click(0, 0);
     await p5;
+  });
+
+  test("a late movie fetch cannot replace a clip of the other format", async () => {
+    const native = buildMovBytes({
+      palette: new Uint8Array([0, 0, 0, 255, 255, 255]),
+      width: 2, height: 2, minHoldTicks: 4,
+      frames: [6, 1].map((type) => ({
+        name: "frame" + type, art: new Uint8Array(4).fill(1), type, flags: 0, holdTicks: 0,
+      })),
+    });
+    const clip = makeRichSmk2();
+    const files = new Map([["new.smk", clip], ["new.mov", native]]);
+    const audio = new RecordingAudioSink();
+    const session = new GameSession((name) => files.get(name) ?? null, audio);
+    const dir = new ScreenDirector(session, { width: 640, height: 480 });
+    const opts = { x: 0, y: 0, flags: SMK_ABORT_CLICK, volume: 1 };
+    let deliver!: (bytes: Uint8Array) => void;
+    session.ensureFile = (name) => new Promise<void>((resolve) => {
+      deliver = (bytes) => {
+        files.set(name, bytes);
+        resolve();
+      };
+    });
+
+    const oldMovie = dir.playMovie("old.mov");
+    dir.abandonMovie();
+    const newClip = dir.playSmacker("new.smk", opts);
+    expect(dir.movieFile).toBe("new.smk");
+    deliver(native);
+    await Promise.resolve();
+    dir.tick(0);
+    dir.tick(70);
+    expect(dir.movieFile).toBe("new.smk");
+    dir.movies.click(12, 12);
+    expect(dir.moviePlaying).toBe(false);
+    expect(audio.plays[0].stopped).toBe(true);
+    await Promise.all([oldMovie, newClip]);
+
+    const oldClip = dir.playSmacker("old.smk", opts);
+    const newMovie = dir.playMovie("new.mov");
+    expect(dir.movieFile).toBe("new.mov");
+    deliver(clip);
+    await oldClip;
+    expect(dir.movieFile).toBe("new.mov");
+    expect(audio.plays).toHaveLength(1);
+    dir.abandonMovie();
+    await newMovie;
+  });
+
+  test("an abandoned Smacker lookup stops before the second path fetch", async () => {
+    const session = new GameSession(() => null, new NullAudioSink());
+    const requested: string[] = [];
+    session.ensureFile = async (name) => { requested.push(name); };
+    const dir = new ScreenDirector(session, { width: 640, height: 480 });
+    const p = dir.playSmacker("Recipe:bbr:v001.smk", { x: 0, y: 0, flags: 0, volume: 1 });
+    dir.abandonMovie();
+    await p;
+    expect(requested).toEqual(["v001.smk"]);
+    expect(dir.moviePlaying).toBe(false);
   });
 
   test("guards against async fetch races on abandonMovie and concurrent playSmacker", async () => {

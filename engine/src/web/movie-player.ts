@@ -211,8 +211,8 @@ export class MoviePlayer {
     scaledCache: { pos: number; pixels: Uint8Array } | null;
   } | null = null;
   private resolveSmkDone: (() => void) | null = null;
-  /** Monotonic counter invalidating in-flight async Smacker fetches on play/abandon. */
-  private smkGen = 0;
+  /** Both movie formats share the screen. Playing either one or abandoning invalidates older fetches. */
+  private playGeneration = 0;
 
   constructor(
     private readonly session: GameSession,
@@ -413,7 +413,7 @@ export class MoviePlayer {
   private readonly played = new Set<string>();
 
   async play(fileName: string, startFrame = 0): Promise<void> {
-    this.smkGen++;
+    const gen = ++this.playGeneration;
     if (this.smk) this.finishSmk(true);
     // the puppets whose lines the film voices, read before its first frame (#50)
     this.session.prepareMovieCaptions(fileName);
@@ -448,6 +448,8 @@ export class MoviePlayer {
      */
     const key = fileName.toLowerCase();
     if (!this.session.files(key)) await this.session.ensureFile(key);
+    // A stale miss must not finish a newer chain either.
+    if (this.playGeneration !== gen) return;
     if (!this.load(fileName, startFrame)) {
       // nothing to play — end the sequence (resolves any pending chain promise)
       this.finish();
@@ -478,14 +480,17 @@ export class MoviePlayer {
   /** Fetch missing Smacker bytes on demand (basename first for RipFiles stores, then exact key). */
   private async fetchSmackerBytes(
     fileName: string,
+    gen: number,
   ): Promise<{ data: Uint8Array; cacheKey: string; displayName: string } | null> {
     const exactKey = fileName.toLowerCase();
     const baseKey = df5FileName(fileName).toLowerCase();
     const displayName = baseKey || exactKey;
     await this.session.ensureFile(displayName);
+    if (this.playGeneration !== gen) return null;
     const hit = this.cachedSmackerBytes(fileName);
     if (hit || !baseKey || baseKey === exactKey) return hit;
     await this.session.ensureFile(exactKey);
+    if (this.playGeneration !== gen) return null;
     return this.cachedSmackerBytes(fileName);
   }
 
@@ -501,11 +506,11 @@ export class MoviePlayer {
     opts: SmackerPlayOpts,
     screen?: { width: number; height: number },
   ): Promise<void> {
-    const gen = ++this.smkGen;
+    const gen = ++this.playGeneration;
     if (this.smk) this.finishSmk(true);
     if (this.active) this.finish(true);
-    const loaded = this.cachedSmackerBytes(fileName) ?? (await this.fetchSmackerBytes(fileName));
-    if (this.smkGen !== gen) return;
+    const loaded = this.cachedSmackerBytes(fileName) ?? (await this.fetchSmackerBytes(fileName, gen));
+    if (this.playGeneration !== gen) return;
     if (!loaded) {
       this.onLog(`playsmacker: "${fileName}" not available`);
       return;
@@ -1234,7 +1239,7 @@ export class MoviePlayer {
    * sounds. `dismissed` is exactly true here: nobody let this one finish.
    */
   abandon(): void {
-    this.smkGen++;
+    this.playGeneration++;
     if (this.smk || this.resolveSmkDone) {
       this.onLog(`smacker: ${this.smk?.fileName ?? "clip"} abandoned — the game was replaced`);
       this.finishSmk(true);
