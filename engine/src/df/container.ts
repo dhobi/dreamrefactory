@@ -25,6 +25,8 @@ export interface DFFileHeader {
   fourCC: number;
   fileSize: number;
   containerCount: number;
+  /** Reserved position slots for disc archives with the DF5 block layout. */
+  tableCapacity?: number;
   /**
    * The container numbers the file has freed, newest first — the order the
    * engine would hand them out again.
@@ -50,7 +52,7 @@ export interface DFContainerFile {
   /**
    * The original 1024-byte file header, kept verbatim so
    * {@link writeContainerFile} round-trips the fields this reader does not
-   * interpret (unknown[3] and everything past offset 32).
+   * interpret, including the file and authoring tags.
    */
   headerRaw: Uint8Array;
   /**
@@ -64,6 +66,9 @@ export interface DFContainerFile {
    */
   order: ByteOrder;
 }
+
+// SHOP, TRAK, MOVE, STAG and BOOT, as stored on the My Disney Kitchen disc.
+const DF5_BLOCK_TAGS = new Set(["POHSDP5D", "KARTTS5D", "EVOMEM5D", "GATSPF5D", "TOOBTR5D"]);
 
 /** the fixed file header; the container position table follows it */
 export const HEADER_SIZE = 1024;
@@ -123,7 +128,8 @@ export function readContainerFile(
   const r = new BinaryReader(data, 0, order);
   const fourCC = r.i32();
   const fileSize = r.i32();
-  r.skip(12); // unknown[3]
+  r.skip(8); // space and extent counts in the block layout
+  const capacity = r.u32();
   const containerCount = r.i32();
   const freeCount = r.i32();
   const firstFree = r.i32();
@@ -134,6 +140,13 @@ export function readContainerFile(
 
   const free = freeNumbers(positions, freeCount, firstFree);
   const header: DFFileHeader = { fourCC, fileSize, containerCount, free };
+  // Only these disc type/creator pairs have been checked. Builders, saves and
+  // older formats share the version word but have their own layout contracts.
+  const tags = String.fromCharCode(...data.subarray(32, 40));
+  if (little(order) && fourCC === 0x10000 && DF5_BLOCK_TAGS.has(tags)) {
+    // Never size an output from a reservation that did not fit in the input.
+    header.tableCapacity = capacity % 128 === 0 && HEADER_SIZE + 4 * capacity <= data.length ? capacity : 0;
+  }
 
   const freed = new Set(free);
   const containers: Container[] = [];
@@ -169,9 +182,9 @@ function freeNumbers(slots: Uint32Array, count: number, first: number): number[]
  * (editors/puppets.html, editors/tracks.html, editors/sets.html). Containers
  * are laid out sequentially after the position table; a gap gets no record, and
  * its slot goes back to what it was: the next free number if the header's free
- * list names it ({@link DFFileHeader.free}), 0 if not. The original header bytes
- * are kept verbatim with the size, count and free-list fields patched, so unknown
- * header fields survive a read→edit→write round trip.
+ * list names it ({@link DFFileHeader.free}), 0 if not. On DF5 disc archives
+ * the position table reserves groups of 128 slots and each record occupies
+ * whole 64-byte blocks. Repacking discards the old physical holes.
  */
 export function writeContainerFile(file: DFContainerFile): Uint8Array {
   const { header, containers } = file;
@@ -182,11 +195,17 @@ export function writeContainerFile(file: DFContainerFile): Uint8Array {
   const free = header.free.filter((n) => n >= 0 && n < containers.length && isGap(n));
   const nextFree = new Map(free.map((n, i) => [n, free[i + 1] ?? 0]));
 
-  const tableSize = containers.length * 4;
-  let total = HEADER_SIZE + tableSize;
-  for (let i = 0; i < containers.length; i++) {
-    if (!isGap(i)) total += RECORD_HEADER_SIZE + containers[i].data.length;
-  }
+  const blocked = header.tableCapacity !== undefined;
+  const slots = blocked
+    ? Math.max(header.tableCapacity ?? 0, 128, Math.ceil(containers.length / 128) * 128)
+    : containers.length;
+  const recordSize = (c: Container): number => {
+    const n = RECORD_HEADER_SIZE + c.data.length;
+    return blocked ? Math.ceil(n / 64) * 64 : n;
+  };
+  const first = HEADER_SIZE + slots * 4;
+  let total = first;
+  for (const c of containers) if (!c.gap) total += recordSize(c);
 
   const out = new Uint8Array(total);
   out.set(file.headerRaw.subarray(0, HEADER_SIZE));
@@ -197,7 +216,17 @@ export function writeContainerFile(file: DFContainerFile): Uint8Array {
   view.setInt32(FREE_COUNT_AT, free.length, le);
   view.setInt32(FIRST_FREE_AT, free[0] ?? 0, le);
 
-  let pos = HEADER_SIZE + tableSize;
+  if (blocked) {
+    // The physical free extents point into the old file. The independent
+    // list of reusable slot numbers still applies, including its order.
+    const extents = Math.min(64, view.getUint32(12, true));
+    out.fill(0, 0x200, 0x200 + extents * 8);
+    view.setUint32(8, 0, true);
+    view.setUint32(12, 0, true);
+    view.setUint32(16, slots, true);
+  }
+
+  let pos = first;
   for (let i = 0; i < containers.length; i++) {
     if (isGap(i)) {
       view.setUint32(HEADER_SIZE + i * 4, nextFree.get(i) ?? 0, le);
@@ -207,7 +236,7 @@ export function writeContainerFile(file: DFContainerFile): Uint8Array {
     view.setInt32(pos, containers[i].id, le);
     view.setUint32(pos + 4, containers[i].data.length, le);
     out.set(containers[i].data, pos + RECORD_HEADER_SIZE);
-    pos += RECORD_HEADER_SIZE + containers[i].data.length;
+    pos += recordSize(containers[i]);
   }
   return out;
 }

@@ -18,6 +18,26 @@ page:
 The one format that is new rather than moved, the room, has
 [its own page](sett.md).
 
+## Repacking the disc archives
+
+In the 111 *My Disney Kitchen* PC archives the type and creator at `+0x20`
+are `POHSDP5D`, `KARTTS5D`, `EVOMEM5D`, `GATSPF5D` or `TOOBTR5D` in file
+order. The field at `+0x10` gives the position table capacity in slots,
+rounded up to a multiple of 128. The count at `+0x14` includes live
+and deleted slots. The first record can start at `1024 + 4 × capacity`.
+Each record occupies whole 64-byte blocks, including its eight-byte
+header. The stored length counts only the payload.
+
+`writeContainerFile` preserves that reservation for these tags, growing
+it when necessary. A repack keeps the deleted slot numbers and their
+reuse order. It clears the old free-space total at `+8`, extent count at
+`+0x0c` and active extent entries at `+0x200` because it has packed the
+records together. The generic layout for other tags is unchanged.
+
+The repacks were reopened with this reader and Game Extractor. The
+original PC game's handling of edited archives remains untested. This
+library round trip leaves v5 stage export disabled in the editor.
+
 ## The 24-byte prefix
 
 | Offset | Bytes | |

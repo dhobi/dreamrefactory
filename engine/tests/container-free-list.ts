@@ -102,6 +102,55 @@ test("writing a file back keeps its free list, so the engine can still take from
   expect(writeContainerFile(readContainerFile(out))).toEqual(out);
 });
 
+test("a v5 disc repack keeps the reserved table and aligns records, including a grown payload", () => {
+  const bytes = new Uint8Array(4096);
+  bytes.set(numbered(6));
+  free(bytes, 1);
+  free(bytes, 4);
+  bytes.set(new TextEncoder().encode("POHSDP5D"), 32);
+  const h = new DataView(bytes.buffer);
+  h.setUint32(4, bytes.length, true);
+  h.setUint32(8, 64, true); // one hole in the old physical layout
+  h.setUint32(12, 1, true);
+  h.setUint32(16, 256, true);
+  h.setUint32(512, 2560, true);
+  h.setUint32(516, 64, true);
+  h.setUint32(520, 42, true); // outside the active extent list
+  const file = readContainerFile(bytes);
+  file.containers[2].data = new Uint8Array(57); // 65 bytes with the record header
+  file.containers[2].data[0] = 2;
+
+  const out = writeContainerFile(file);
+  const v = new DataView(out.buffer);
+  const field = (off: number) => v.getUint32(off, true);
+  expect(out).toHaveLength(2368);
+  expect([4, 8, 12, 16, 20, 24, 28].map(field)).toEqual([2368, 0, 0, 256, 6, 2, 4]);
+  expect([512, 516, 520].map(field)).toEqual([0, 0, 42]);
+  expect([0, 1, 2, 3, 4, 5].map((n) => field(1024 + 4 * n))).toEqual([2048, 0, 2112, 2240, 1, 2304]);
+  expect(field(2116)).toBe(57);
+  expect(gapsOf(out)).toEqual([1, 4]);
+  expect(writeContainerFile(readContainerFile(out))).toEqual(out);
+  expect(h.getUint32(512, true)).toBe(2560);
+});
+
+test("v5 table growth rounds up by 128 slots, leaving the generic layout unchanged for other tags", () => {
+  for (const tag of ["KARTTS5D", "EVOMEM5D", "GATSPF5D", "TOOBTR5D", "EVASTR5D", "POHS    "]) {
+    const bytes = numbered(129);
+    const v = new DataView(bytes.buffer);
+    v.setUint32(16, 128, true);
+    bytes.set(new TextEncoder().encode(tag), 32);
+    const out = writeContainerFile(readContainerFile(bytes));
+    if (tag === "EVASTR5D" || tag === "POHS    ") {
+      expect(out).toEqual(bytes);
+    } else {
+      const saved = new DataView(out.buffer);
+      expect(saved.getUint32(16, true)).toBe(256);
+      expect(saved.getUint32(1024, true)).toBe(2048);
+      expect(gapsOf(out)).toEqual([]);
+    }
+  }
+});
+
 test("a slot of 0 that no list names is a gap too, as the builder writes one", () => {
   const b = new ContainerBuilder();
   b.reserve(4);
