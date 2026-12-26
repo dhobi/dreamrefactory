@@ -10,6 +10,7 @@
  * Needs no game data.
  */
 import { expect, test, vi } from "vitest";
+import { readSaveV5 } from "@dreamfactory/engine/df/savegame-v5";
 import { assembleScript, compileScript } from "@dreamfactory/engine/df/script-asm";
 import { parseScript } from "@dreamfactory/engine/runtime/parser";
 import { NullAudioSink } from "@dreamfactory/engine/runtime/audio";
@@ -101,6 +102,8 @@ test("a while loop that never gives up a frame is a runaway after 100k passes", 
 /** v5 source with `lbrk` / `rbrk` standing for the brackets the assembler has no spelling for */
 const bracketed = (source: string) =>
   parseScript(assembleScript(source).map((t) => {
+    if (t.kind === "var" && t.name === "permanent") return { kind: "op", id: 4030, name: t.name } as const;
+    if (t.kind === "var" && t.name === "dumppermanent") return { kind: "op", id: 4031, name: t.name } as const;
     if (t.kind === "var" && t.name === "lbrk") return { kind: "op", id: 4033, name: "[" } as const;
     if (t.kind === "var" && t.name === "rbrk") return { kind: "op", id: 4034, name: "]" } as const;
     return t;
@@ -116,6 +119,47 @@ test("v5 array elements live where their array was declared", async () => {
   expect(await runBracketed(body("global g", "g lbrk 1 rbrk = 2", "free lbrk 2 rbrk = 5", "return (free lbrk 2 rbrk)"), s)).toBe(5);
   expect(s.interp.globals.get("g[1]")).toBe(2);
   expect(s.interp.globals.has("free[2]")).toBe(false);
+});
+
+test("v5 drops every element of the named global or permanent without changing its neighbours", async () => {
+  for (const kind of ["global", "permanent"]) {
+    const s = session(true);
+    const other = kind === "global" ? "permanent" : "global";
+    const result = await runBracketed(body(
+      kind + " A lbrk 3 rbrk",
+      "global ab lbrk 3 rbrk",
+      "a lbrk 1 rbrk = 9",
+      'a lbrk 2 rbrk = "hot"',
+      "ab lbrk 1 rbrk = 7",
+      "dump" + other + " a",
+      "local before",
+      "before = a lbrk 1 rbrk",
+      "dump" + kind + ' ("A")',
+      "return (before * 100 + a lbrk 1 rbrk * 10 + ab lbrk 1 rbrk)",
+    ), s);
+    expect(result).toBe(907);
+    for (const key of ["a", "a[1]", "a[2]"]) expect(s.interp.globals.has(key)).toBe(false);
+    expect(s.interp.permanents.has("a")).toBe(false);
+    const save = readSaveV5(s.snapshotSave("2")!);
+    expect(save.globals.some((g) => g.name === "a")).toBe(false);
+    expect(save.globals).toContainEqual(expect.objectContaining({ name: "ab", index: 1, value: 7 }));
+  }
+});
+
+test("a local array shadows the entire global array until dumplocal", async () => {
+  const s = session(true);
+  const result = await runBracketed(body(
+    "global a lbrk 3 rbrk",
+    "a lbrk 1 rbrk = 7",
+    "local a lbrk 3 rbrk",
+    "local before",
+    "before = a lbrk 1 rbrk",
+    "a lbrk 1 rbrk = 9",
+    "dumplocal A",
+    "return (before * 10 + a lbrk 1 rbrk)",
+  ), s);
+  expect(result).toBe(7);
+  expect(s.interp.globals.get("a[1]")).toBe(7);
 });
 
 test("the boolean tag: its payload's word is the flag, its payload the number", () => {

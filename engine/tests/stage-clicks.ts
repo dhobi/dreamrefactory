@@ -107,7 +107,7 @@ test("sendtobutton skips an already-running boot router and falls through to boo
   await session.stageCtrl.gotoFlat("front");
   session.flatScripts.clear();
   const boot1 = session.instanceFrom(
-    compileScript(`code mousedown (pt)\n\tsendtobutton ("front", "bare", mousedown (pt))\nendcode\n`),
+    compileScript(`code mousedown (pt)\n\tglobal routed\n\trouted = routed + 1\n\tsendtobutton ("front", "bare", mousedown (pt))\nendcode\n`),
     "boot1",
   )!;
   const boot2 = session.instanceFrom(
@@ -115,6 +115,8 @@ test("sendtobutton skips an already-running boot router and falls through to boo
     "boot2",
   )!;
   session.bootScripts.push(boot1, boot2);
-  await session.interp.runHandler(boot1, "mousedown", [42], { me: "boot1", target: "" });
+  // The new dispatch spells the active handler differently.
+  await session.interp.runHandler(boot1, "MouseDown", [42], { me: "boot1", target: "" });
+  expect(g("routed")).toBe(1);
   expect(g("fallback")).toBe("bare:42");
 });

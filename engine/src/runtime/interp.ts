@@ -387,7 +387,8 @@ export class Interpreter {
 
   /** whether `inst` is already running `handler` further up the dispatch stack */
   isRunning(inst: ScriptInstance, handler: string): boolean {
-    return this.liveHandlers.some((h) => h.inst === inst && h.handler === handler);
+    const name = foldAscii(handler);
+    return this.liveHandlers.some((h) => h.inst === inst && foldAscii(h.handler) === name);
   }
 
   /**
@@ -708,16 +709,16 @@ export class Interpreter {
             //
             // A `permanent` is not its to drop: MDKitchen.exe keeps the two in
             // separate blocks, and this one looks only in the globals'.
-            if (!this.permanents.has(n.toLowerCase())) this.globals.delete(n);
+            if (!this.permanents.has(n.toLowerCase())) this.dropVariable(this.globals, n);
           } else if (st.kind === "dumppermanent") {
             // ...and the other way about: only a `permanent` goes, and a plain
             // global of that name stays.
-            if (this.permanents.delete(n.toLowerCase())) this.globals.delete(n);
+            if (this.permanents.delete(n.toLowerCase())) this.dropVariable(this.globals, n);
           } else if (st.kind === "dumplocal") {
             // the local twin of dumpglobal: DF.EXE's 0x403a87 / MDKitchen.exe
             // 0x412ac0 hands the names to the same deleter with the frame's
             // locals where 0x403a9d hands it the globals.
-            frame.locals.delete(n);
+            this.dropVariable(frame.locals, n);
           } else {
             // local — a new variable is the integer 0 (DF.EXE 0x408260)
             if (!frame.locals.has(n)) frame.locals.set(n, 0);
@@ -999,6 +1000,9 @@ export class Interpreter {
    * MDKitchen.exe 0x4105b0 requires a string result and raises 0xe otherwise.
    */
   private async evalDeclName(expr: Expr, kind: string, frame: Frame): Promise<string> {
+    // A lone parenthesized variable was a wrapped name in the older
+    // grammar. DF5 instead looks up the variable to get the name to use.
+    if (this.typed && expr.t === "var") return expr.name;
     const v = await this.evalExpr(expr, frame);
     if (typeof v !== "string") throw typeError(`${kind}: expected a string name, got ${show(v)}`);
     return v;
@@ -1025,8 +1029,10 @@ export class Interpreter {
           throw new ScriptError(9, `no such variable: ${e.name}`);
         }
         return this.getVar(e.name, frame);
-      case "index":
-        return this.getVar(this.elementKey(e.name, await this.evalExpr(e.index, frame)), frame);
+      case "index": {
+        const key = this.elementKey(e.name, await this.evalExpr(e.index, frame));
+        return this.getElement(e.name, key, frame);
+      }
       case "call":
         return (await this.evalCall(e, frame, true)) ?? 0;
       case "un": {
@@ -1199,6 +1205,26 @@ export class Interpreter {
    */
   elementKey(name: string, index: Value): string {
     return `${name}[${toStr(index)}]`;
+  }
+
+  /**
+   * MDKitchen.exe 0x412b27 calls 0x449cc0, which removes as many nodes as
+   * the first node's element count (+0x0c, 0x449cff and 0x449d9f). Our DF5
+   * elements are separate keys, including in saves restored without a base key.
+   */
+  private dropVariable(scope: Map<string, Value>, name: string): void {
+    scope.delete(name);
+    if (this.typed) return;
+    const prefix = foldAscii(name) + "[";
+    for (const key of scope.keys()) {
+      if (key.startsWith(prefix) && key.endsWith("]")) scope.delete(key);
+    }
+  }
+
+  private getElement(name: string, key: string, frame: Frame): Value {
+    // A declared DF5 local array shadows the global even at an unwritten index.
+    if (!this.typed && frame.locals.has(name)) return frame.locals.get(key) ?? 0;
+    return this.getVar(key, frame);
   }
 
   /** an element lives where its array was declared: a local, else a global */

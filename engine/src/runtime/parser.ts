@@ -269,6 +269,24 @@ class Parser {
     return this.pos >= this.toks.length;
   }
   /**
+   * A comma inside the outer parentheses marks a list of declarations.
+   * In a single expression, a nested call can have its own commas.
+   */
+  private wrappedDeclList(): boolean {
+    if (!this.atOp(OP.LPAREN)) return false;
+    let depth = 1;
+    for (let i = this.pos + 1; i < this.toks.length; i++) {
+      const t = this.toks[i];
+      if (t.kind === "break") break;
+      if (t.kind !== "op") continue;
+      if (t.id === OP.LPAREN) depth++;
+      if (t.id === OP.RPAREN) depth--;
+      if (depth === 0) break;
+      if (t.id === OP.COMMA && depth === 1) return true;
+    }
+    return false;
+  }
+  /**
    * Is the next token a literal variable name in a declaration rather than an
    * expression to evaluate? MDKitchen.exe 0x410600 takes a variable token as
    * written only when the token after it is neither an operator (8000..8014)
@@ -471,6 +489,36 @@ class Parser {
     return { t: "fault", code: 0x1b, why: `more on the line: ${at}` };
   }
 
+  private parseDeclNames(): (string | Expr)[] {
+    const names: (string | Expr)[] = [];
+    const wrapped = this.wrappedDeclList();
+    if (wrapped) this.pos++;
+    // A name is taken literally only when it is a bare variable token not
+    // followed by an operator (8000..8014) or `(` (MDKitchen.exe 0x410600).
+    // Otherwise it is an expression evaluated to a string at runtime
+    // (0x412970 declare, 0x412ac0 drop, 0x4105b0 string check):
+    // `global "q" @ me`, `dumpglobal ("name")`, `dumpglobal (oldtheme)`.
+    for (;;) {
+      if (this.isPlainDeclName()) {
+        names.push((this.next() as Extract<Token, { kind: "var" }>).name);
+      } else {
+        names.push(this.parseExpr());
+      }
+      // a v5 ARRAY — `global jrep [ 20 ]`. The size is not kept: an element
+      // is a variable of its own (see the "index" expression), so there is
+      // nothing to allocate, and no script reads outside what it declared.
+      if (this.atOp(OP.LBRACK)) {
+        this.pos++;
+        this.parseExpr();
+        this.expectOp(OP.RBRACK, "]");
+      }
+      if (this.atOp(OP.COMMA)) this.pos++;
+      else break;
+    }
+    if (wrapped) this.expectOp(OP.RPAREN, ")");
+    return names;
+  }
+
   private parseStmt(): Stmt {
     const t = this.peek();
     if (!t) throw new ParseError("unexpected end of script");
@@ -490,30 +538,7 @@ class Parser {
           // keeps permanents in the BOOTFILE, not in a `.save` (savegame-v5.md).
           // What makes it OUTLIVE a session is not modelled yet.
           const kind = declKind(t.id);
-          const names: (string | Expr)[] = [];
-          // A name is taken literally only when it is a bare variable token not
-          // followed by an operator (8000..8014) or `(` (MDKitchen.exe 0x410600).
-          // Otherwise it is an expression evaluated to a string at runtime
-          // (0x412970 declare, 0x412ac0 drop, 0x4105b0 string check):
-          // `global "q" @ me`, `dumpglobal ("name")`, `dumpglobal (oldtheme)`.
-          for (;;) {
-            if (this.isPlainDeclName()) {
-              names.push((this.next() as Extract<Token, { kind: "var" }>).name);
-            } else {
-              names.push(this.parseExpr());
-            }
-            // a v5 ARRAY — `global jrep [ 20 ]`. The size is not kept: an element
-            // is a variable of its own (see the "index" expression), so there is
-            // nothing to allocate, and no script reads outside what it declared.
-            if (this.atOp(OP.LBRACK)) {
-              this.pos++;
-              this.parseExpr();
-              this.expectOp(OP.RBRACK, "]");
-            }
-            if (this.atOp(OP.COMMA)) this.pos++;
-            else break;
-          }
-          return { t: "decl", kind, names };
+          return { t: "decl", kind, names: this.parseDeclNames() };
         }
         /**
          * `exitcode` and `passcode` — and an EMPTY ARGUMENT LIST after either, if

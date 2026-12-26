@@ -42,6 +42,47 @@ const errorOf = (source: string, v5: boolean, s = session(v5), args: (number | s
 
 const body = (...lines: string[]) => ["code go ()", ...lines.map((l) => `\t${l}`), "endcode", ""].join("\n");
 
+test("wrapped declaration lists survive loading and run with literal names", async () => {
+  for (const v5 of [false, true]) {
+    const s = session(v5);
+    const source = body(
+      "global (a, b)",
+      "a = 2",
+      "b = 3",
+      "local (a, b)",
+      "a = 7",
+      "b = 9",
+      "dumplocal (a, b)",
+      "local total",
+      "total = a + b",
+      "dumpglobal (a, b)",
+      "return (total)",
+    );
+    expect(await run(source, v5, s)).toBe(5);
+    expect(s.interp.globals.has("a")).toBe(false);
+    expect(s.interp.globals.has("b")).toBe(false);
+  }
+});
+
+test("the older engines keep a single wrapped variable name literal", async () => {
+  const s = session(false);
+  await run(body("global (song)", 'song = "theme"', "global theme", "dumpglobal (song)"), false, s);
+  expect(s.interp.globals.has("song")).toBe(false);
+  expect(s.interp.globals.has("theme")).toBe(true);
+});
+
+test("an argument comma or a comma after the closing parenthesis does not wrap a declaration list", async () => {
+  const s = session(true);
+  const source = [
+    "code mk (leftpart, rightpart)",
+    "\treturn (leftpart @ rightpart)",
+    "endcode",
+    body('global (mk ("one", "two") @ "three"), also', 'global ("more"), lastone'),
+  ].join("\n");
+  await run(source, true, s);
+  for (const name of ["onetwothree", "also", "more", "lastone"]) expect(s.interp.globals.has(name)).toBe(true);
+});
+
 test('`global "q" @ me` declares the computed global name at runtime', async () => {
   const s = session(true);
   await run(body(`global "q" @ me`), true, s, "micro");
