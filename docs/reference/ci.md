@@ -213,7 +213,7 @@ on the majors that run under Node 24 — `checkout@v7`, `setup-node@v7`,
 `upload-artifact@v7` — because GitHub is retiring the Node 20 runtime, and a
 node24 action needs a runner of **2.327.1 or newer**. GitHub's own machines
 update themselves; this one does not, so `tools/runner/runner.env` must never be
-pinned below that. It pins 2.337.0. A runner under the floor does not warn — it
+pinned below that. It pins 2.338.2. A runner under the floor does not warn — it
 fails at the first `actions/checkout` of the job.
 
 ### On a machine of its own
@@ -429,7 +429,7 @@ Or take the published one, which is the same bytes — `danielhobi/dreamrefactor
 public, tagged both `latest` and by runner version:
 
 ```bash
-docker pull danielhobi/dreamrefactory-runner:2.337.0
+docker pull danielhobi/dreamrefactory-runner:2.338.2
 ```
 
 It carries no game files and no registration, so there is nothing in it that is
@@ -496,7 +496,7 @@ definition and out of git.
 Three things differ from `compose.yml`, and each is a thing Portainer cannot do:
 
 - **no `build:`** — there is no checkout to build from, so it pulls
-  `danielhobi/dreamrefactory-runner:2.337.0`;
+  `danielhobi/dreamrefactory-runner:2.338.2`;
 - **no `env_file:`** — that wants a file beside the compose file, which a
   web-editor stack has not got;
 - **`RUNNER_EPHEMERAL=0`** — the container stays up and takes job after job.
