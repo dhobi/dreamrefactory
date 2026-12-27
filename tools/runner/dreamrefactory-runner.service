@@ -57,6 +57,7 @@ ExecStart=/usr/bin/docker run --rm \
     --env REDJACK_GAMEFILES=/srv/redjack/gamefiles \
     --env LUNICUS_GAMEFILES=/srv/lunicus/gamefiles \
     --env JUMPRAVEN_GAMEFILES=/srv/jumpraven/gamefiles \
+    --env KITCHEN_GAMEFILES=/srv/kitchen/gamefiles \
     --env RUNNER_LABELS=self-hosted,linux,x64,dreamrefactory-gamefiles \
     --volume /srv/taoot/gamefiles:/srv/taoot/gamefiles:ro \
     --volume /srv/dust/gamefiles:/srv/dust/gamefiles:ro \
@@ -65,6 +66,7 @@ ExecStart=/usr/bin/docker run --rm \
     --volume /srv/redjack/gamefiles:/srv/redjack/gamefiles:ro \
     --volume /srv/lunicus/gamefiles:/srv/lunicus/gamefiles:ro \
     --volume /srv/jumpraven/gamefiles:/srv/jumpraven/gamefiles:ro \
+    --volume /srv/kitchen/gamefiles:/srv/kitchen/gamefiles:ro \
     --security-opt no-new-privileges:true \
     --cap-drop ALL \
     --init \

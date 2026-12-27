@@ -94,5 +94,17 @@ else
   echo "::warning::JUMPRAVEN_GAMEFILES (${JUMPRAVEN_GAMEFILES:-unset}) is not a directory — Jump Raven's machine suites will FAIL if this change reaches them. In the runner container that is a volume in tools/runner/compose.yml; on a bare-metal runner, its .env. See docs/reference/ci.md."
 fi
 
+# My Disney Kitchen's PC disc (DreamFactory 5, 1998), OPTIONAL. There is no
+# Kitchen game package, only engine tests that read its files, and those skip
+# without it. The folder is made here because no tracked file creates it. The
+# variable names the directory holding MDKitchen/, as kitchen/gamefiles does.
+if [ -n "${KITCHEN_GAMEFILES:-}" ] && [ -d "${KITCHEN_GAMEFILES:-}" ]; then
+  mkdir -p kitchen
+  ln -sfn "$KITCHEN_GAMEFILES" kitchen/gamefiles
+  echo "kitchen:          $(ls kitchen/gamefiles | tr '\n' ' ')"
+else
+  echo "::warning::KITCHEN_GAMEFILES (${KITCHEN_GAMEFILES:-unset}) is not a directory — the engine tests that read My Disney Kitchen's disc will skip. In the runner container that is a volume in tools/runner/compose.yml; on a bare-metal runner, its .env. See docs/reference/ci.md."
+fi
+
       # No setup-node here: the runner's own Node is used, so a run does not
       # re-download a toolchain onto a machine that already has one.
