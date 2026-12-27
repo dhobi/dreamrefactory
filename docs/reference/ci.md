@@ -327,10 +327,15 @@ after the checkout, which does, for each game:
     ln -sfn "$REDJACK_GAMEFILES"      redjack/gamefiles
     ln -sfn "$LUNICUS_GAMEFILES"      lunicus/gamefiles
     ln -sfn "$JUMPRAVEN_GAMEFILES"    jumpraven/gamefiles
+    ln -sfn "$KITCHEN_GAMEFILES"      kitchen/gamefiles     # after mkdir -p kitchen
 ```
 
 Titanic's is required; the others are warnings, because those suites skip a
 missing rip rather than failing on it (Dust's playthrough excepted, above).
+
+*My Disney Kitchen* (DreamFactory 5, 1998) is the one rip with no game package
+behind it. Only engine tests read it, for the v5 features no shipped game here
+uses, so `link-rips.sh` creates `kitchen/` before linking `kitchen/gamefiles`.
 
 The link must come after the checkout: `actions/checkout` cleans with
 `git clean -ffdx`, and `-x` deletes *ignored* files too, so a link made before
