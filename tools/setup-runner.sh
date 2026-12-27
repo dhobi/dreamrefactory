@@ -51,8 +51,8 @@ REPO="dhobi/dreamrefactory"
 # The pinned version lives in tools/runner/runner.env so the container build and
 # this script cannot drift apart. These values are the fallback for the case this
 # script was copied to a host on its own — keep them in step when bumping.
-RUNNER_VERSION="2.337.0"
-RUNNER_SHA256="70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613"
+RUNNER_VERSION="2.338.2"
+RUNNER_SHA256="baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
 _pinned="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/runner/runner.env"
 if [ -f "$_pinned" ]; then
   # shellcheck source=tools/runner/runner.env
