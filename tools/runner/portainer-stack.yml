@@ -24,7 +24,7 @@
 
 services:
   runner:
-    image: danielhobi/dreamrefactory-runner:2.338.2
+    image: danielhobi/dreamrefactory-runner:latest
     container_name: dreamrefactory-runner
 
     environment:

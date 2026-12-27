@@ -122,9 +122,13 @@ if [ -f .runner ]; then
   rm -f .runner .credentials .credentials_rsa
 fi
 
-# --disableupdate  no self-update. An unattended update mid-life would swap the
-#                  binary under a run; the version is pinned in runner.env and
-#                  bumped by rebuilding the image on purpose.
+# No --disableupdate: the runner updates itself, as GitHub's own machines do.
+# GitHub stops sending jobs to a runner a few releases behind ("Runner version
+# vX is deprecated and cannot receive messages"); the listener exits 0 and the
+# supervisor restarts it into the same refusal, for ever. That happened to the
+# 2.337.0 image. An update is only offered to an IDLE runner, never mid-job,
+# and run.sh restarts the listener on the new version itself. The version in
+# runner.env is now only where a fresh container STARTS.
 ./config.sh \
   --unattended \
   --url "https://github.com/${REPO}" \
@@ -133,7 +137,6 @@ fi
   --labels "$LABELS" \
   --work "_work" \
   "${EPHEMERAL_ARGS[@]}" \
-  --disableupdate \
   --replace
 
 # On SIGTERM (`docker stop`) the runner should take its registration with it,

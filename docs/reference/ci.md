@@ -211,10 +211,20 @@ and they consume none of the 2,000 GitHub-hosted Actions minutes.
 **The runner version has a floor.** Every `actions/*` step in these workflows is
 on the majors that run under Node 24 — `checkout@v7`, `setup-node@v7`,
 `upload-artifact@v7` — because GitHub is retiring the Node 20 runtime, and a
-node24 action needs a runner of **2.327.1 or newer**. GitHub's own machines
-update themselves; this one does not, so `tools/runner/runner.env` must never be
-pinned below that. It pins 2.338.2. A runner under the floor does not warn — it
-fails at the first `actions/checkout` of the job.
+node24 action needs a runner of **2.327.1 or newer**. A runner under the floor
+does not warn — it fails at the first `actions/checkout` of the job — so
+`tools/runner/runner.env` must never be pinned below that.
+
+**The runner updates itself**, as GitHub's own machines do. GitHub stops sending
+jobs to a runner a few releases behind it — the log says *Runner version vX is
+deprecated and cannot receive messages*, the listener exits 0 and the container
+restarts into the same refusal for ever. The container once registered with
+`--disableupdate` and that is how its 2.337.0 image ended. Now it does not: an
+update is offered to an idle runner, never in the middle of a job, and the
+runner restarts on the new version by itself. The version in `runner.env` is
+only where a fresh container or install starts; bumping it and rebuilding the
+image is optional, and saves that first download. A rebuild IS needed when the
+Playwright version changes (see `runner.env`).
 
 ### On a machine of its own
 
@@ -496,7 +506,8 @@ definition and out of git.
 Three things differ from `compose.yml`, and each is a thing Portainer cannot do:
 
 - **no `build:`** — there is no checkout to build from, so it pulls
-  `danielhobi/dreamrefactory-runner:2.338.2`;
+  `danielhobi/dreamrefactory-runner:latest`, so a rebuilt image is one
+  *re-pull and redeploy* away, with no edit to the stack;
 - **no `env_file:`** — that wants a file beside the compose file, which a
   web-editor stack has not got;
 - **`RUNNER_EPHEMERAL=0`** — the container stays up and takes job after job.
