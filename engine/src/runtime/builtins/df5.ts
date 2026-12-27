@@ -332,6 +332,14 @@ function registerStageAndStubs(ctx: BuiltinCtx): void {
     });
   }
 
+  // appname (s) and appname (): the application window title (opcode 16102,
+  // MDKitchen.exe 0x4092f0 stmt / 0x41aad0 expr).
+  let appName = "";
+  r5("appname", (_i, [s]) => {
+    if (s === undefined) return appName;
+    appName = str("appname", s);
+  });
+
   // flatwarm, castwarm, flushcache: load something ahead of need, or drop what
   // was loaded — the port reads a file whole the first time it is asked. reboot
   // is only behind `isdebugging ()`, which is 0 (0x41a6f0)

@@ -77,6 +77,8 @@ export interface AudioChunkHeader {
   /** uncompressed size in bytes: v40 samples are 8-bit, v41 samples 16-bit */
   byteSize: number;
   dataStart: number;
+  /** DreamFactory 5 `SOUN` container (`00 00 05 00 "NUOS"`) with a block table at 0x28 */
+  v5?: boolean;
   /** DreamFactory 5's IMA ADPCM, which only a v5 `SOUN` chunk can say it is */
   ima?: boolean;
 }
@@ -84,19 +86,26 @@ export interface AudioChunkHeader {
 /**
  * DreamFactory 5's sound chunk: `00 00 05 00 "NUOS"` — the v5 tag and the
  * fourCC SOUN written backwards — in front of the SAME header v4 has at the SAME
- * offsets (codec 0x1a, rate 0x1c, size 0x24, data 0x2c). RedJack.exe's
- * streamer (0x46ff40, `wave.c`) decodes three ways off it:
+ * offsets (codec 0x1a, rate 0x1c, block uncompressed size 0x20, size 0x24,
+ * block count 0x28, block offsets from 0x2c). RedJack.exe's / MDKitchen.exe's
+ * streamer (0x46ff40 / 0x4704e9, `wave.c`) decodes three ways off it, a block
+ * at a time:
  *
- *   - codec 1: v4's V40, byte for byte (the step-pair tables at 0x4c13f8);
- *   - codec 2 with the word at 0x18 clear: v4's V41 (0x470a98);
- *   - codec 2 with it set: IMA ADPCM, which v4 never had (0x470729, the
- *     standard 89-step table at 0x4c1618). It comes in blocks listed from 0x2c —
- *     `u32 count` at 0x28, then `count + 1` offsets — each opening with a
- *     3-byte header (i16 predictor, u8 step index) and then nibbles, low first.
+ *   - codec 1: v4's V40 nibble-delta/RLE stream per block, shifted up by 9 bits
+ *     into full-range signed 16-bit PCM (`(state - 0x40) << 9`, 0x470538 /
+ *     0x470685 / 0x470784);
+ *   - codec 2 with the word at 0x18 clear: v4's V41 per block, resetting the
+ *     running sample to 0 at each block boundary (0x470bf8);
+ *   - codec 2 with it set: IMA ADPCM, which v4 never had (0x470729 / 0x47086c,
+ *     the standard 89-step table at 0x4c1618 / 0x4c1648). Each block opens with
+ *     a 3-byte header (i16 predictor, u8 step index) followed by low-first
+ *     nibbles and emits at most `blockBytes >> 1` samples (the last byte's high
+ *     nibble is padding when `blockBytes >> 1` is even).
  */
 const V5_MAGIC = 0x00050000;
 const V5_SOUN = 0x534f554e;
 const OFF_V5_IMA = 0x18;
+const OFF_V5_BLOCK_SIZE = 0x20;
 const OFF_V5_BLOCKS = 0x28;
 
 /** null when the bytes are not a sound container — the editor's probe */
@@ -114,6 +123,7 @@ export function readAudioHeader(
       sampleRate: view.getInt32(OFF_RATE, le),
       byteSize: view.getInt32(OFF_SIZE, le),
       dataStart: view.getInt32(OFF_DATA_START, le),
+      v5: true,
       ima: view.getInt16(OFF_CODEC, le) === 2 && view.getInt16(OFF_V5_IMA, le) !== 0,
     };
   }
@@ -132,12 +142,19 @@ export function decodeAudioContainer(data: Uint8Array, order: ByteOrder = PC): D
     throw new Error("audio container: bad magic");
   }
   const { codec, sampleRate, byteSize, dataStart } = header;
+  if (byteSize <= 0) return { sampleRate, samples: new Float32Array(0) };
   if (header.ima) return { sampleRate, samples: decodeIma(data, byteSize >> 1, order) };
 
   if (codec === 1) {
-    return { sampleRate, samples: decodeV40(data, dataStart, byteSize) };
+    return {
+      sampleRate,
+      samples: header.v5 ? decodeV40V5(data, byteSize, order) : decodeV40(data, dataStart, byteSize),
+    };
   }
-  return { sampleRate, samples: decodeV41(data, dataStart, byteSize) };
+  return {
+    sampleRate,
+    samples: header.v5 ? decodeV41V5(data, byteSize >> 1, order) : decodeV41(data, dataStart, byteSize),
+  };
 }
 
 /**
@@ -264,35 +281,153 @@ const IMA_STEP = [
 ];
 const IMA_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 
-/** v5's IMA ADPCM blocks, as RedJack.exe 0x470729 decodes them */
+const v40V5Sample = (s: number): number => ((((s - 0x40) << 9) << 16) >> 16) / 32768;
+
+/** v5's V40 blocks (MDKitchen.exe 0x4704f7..0x470845): 7-bit stream shifted up by 9 into full i16 range */
+function decodeV40V5Block(
+  data: Uint8Array,
+  start: number,
+  end: number,
+  out: Float32Array,
+  outPos: number,
+  limit: number,
+): number {
+  if (start < 0 || start >= end || end > data.length || outPos >= limit) return outPos;
+  let pos = start;
+  let n = outPos;
+  let state = data[pos++];
+  out[n++] = v40V5Sample(state);
+  while (n < limit && pos < end) {
+    const ctrl = data[pos++];
+    if ((ctrl & 0x80) === 0) {
+      state = ctrl;
+      out[n++] = v40V5Sample(state);
+    } else if ((ctrl & 0x40) === 0) {
+      const pairs = (ctrl & 0x3f) + 1;
+      for (let i = 0; i < pairs && n < limit && pos < end; i++) {
+        const b = data[pos++];
+        state += STEP_SIZE[b];
+        out[n++] = v40V5Sample(state);
+        if (n < limit) {
+          state += INDEX_TAB[b];
+          out[n++] = v40V5Sample(state);
+        }
+      }
+    } else {
+      const fillEnd = Math.min(limit, n + (ctrl & 0x3f) + 1);
+      out.fill(v40V5Sample(state), n, fillEnd);
+      n = fillEnd;
+    }
+  }
+  return n;
+}
+
+function decodeV40V5(data: Uint8Array, numSamples: number, order: ByteOrder): Float32Array {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const le = little(order);
+  const blocks = view.getInt32(OFF_V5_BLOCKS, le);
+  const blockBytes = view.getInt32(OFF_V5_BLOCK_SIZE, le);
+  const out = new Float32Array(numSamples);
+  if (blocks <= 0 || OFF_DATA_START + (blocks + 1) * 4 > data.length) {
+    const start = view.getInt32(OFF_DATA_START, le);
+    const n = decodeV40V5Block(data, start, data.length, out, 0, numSamples);
+    return n === numSamples ? out : out.subarray(0, n);
+  }
+  const blockSamples = blockBytes > 0 ? blockBytes : numSamples;
+  let n = 0;
+  for (let b = 0; b < blocks && n < numSamples; b++) {
+    const start = view.getInt32(OFF_DATA_START + b * 4, le);
+    const end = Math.min(data.length, view.getInt32(OFF_DATA_START + (b + 1) * 4, le));
+    const limit = Math.min(numSamples, n + blockSamples);
+    n = decodeV40V5Block(data, start, end, out, n, limit);
+  }
+  return n === numSamples ? out : out.subarray(0, n);
+}
+
+/** v5's V41 blocks (MDKitchen.exe 0x470be8..0x470ce0): running sample resets to 0 at each block */
+function decodeV41V5(data: Uint8Array, numSamples: number, order: ByteOrder): Float32Array {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const le = little(order);
+  const blocks = view.getInt32(OFF_V5_BLOCKS, le);
+  const blockBytes = view.getInt32(OFF_V5_BLOCK_SIZE, le);
+  if (blocks <= 0 || OFF_DATA_START + (blocks + 1) * 4 > data.length) {
+    return decodeV41(data, view.getInt32(OFF_DATA_START, le), numSamples * 2);
+  }
+  const blockSamples = blockBytes > 0 ? blockBytes >> 1 : numSamples;
+  const out = new Float32Array(numSamples);
+  let n = 0;
+  for (let b = 0; b < blocks && n < numSamples; b++) {
+    const start = view.getInt32(OFF_DATA_START + b * 4, le);
+    const end = Math.min(data.length, view.getInt32(OFF_DATA_START + (b + 1) * 4, le));
+    const limit = Math.min(numSamples, n + blockSamples);
+    if (start < 0 || start >= end) {
+      n = limit;
+      continue;
+    }
+    let current = 0;
+    for (let pos = start; pos < end && n < limit; pos++) {
+      const byte = data[pos];
+      current = (byte & 0x80) === 0 ? ((current + v41Delta(byte)) << 16) >> 16 : v41Absolute(byte);
+      out[n++] = current / 32768;
+    }
+  }
+  return n === numSamples ? out : out.subarray(0, n);
+}
+
+function decodeImaBlock(
+  data: Uint8Array,
+  view: DataView,
+  le: boolean,
+  start: number,
+  end: number,
+  out: Float32Array,
+  outPos: number,
+  limit: number,
+): number {
+  let pred = view.getInt16(start, le);
+  const rawIndex = data[start + 2];
+  // Invalid step index skips the block, leaving silence for its slot so later
+  // blocks stay aligned (MDKitchen.exe 0x4708af / 0x470a5e / 0x472913).
+  if (rawIndex > 88) return limit;
+  let index = rawIndex;
+  let n = outPos;
+  out[n++] = pred / 32768;
+  const nibble = (code: number): void => {
+    const step = IMA_STEP[index];
+    let diff = step >> 3;
+    if (code & 4) diff += step;
+    if (code & 2) diff += step >> 1;
+    if (code & 1) diff += step >> 2;
+    pred = Math.max(-32768, Math.min(32767, code & 8 ? pred - diff : pred + diff));
+    index = Math.min(88, Math.max(0, index + IMA_INDEX[code]));
+    out[n++] = pred / 32768;
+  };
+  for (let at = start + 3; at < end && n < limit; at++) {
+    nibble(data[at] & 0xf);
+    if (n < limit) nibble(data[at] >> 4);
+  }
+  return n;
+}
+
+/** v5's IMA ADPCM blocks, as RedJack.exe 0x470729 / MDKitchen.exe 0x47086c..0x472a40 decode them */
 function decodeIma(data: Uint8Array, numSamples: number, order: ByteOrder): Float32Array {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const le = little(order);
   const blocks = view.getInt32(OFF_V5_BLOCKS, le);
+  if (blocks <= 0 || OFF_DATA_START + (blocks + 1) * 4 > data.length) return new Float32Array(0);
+  const blockBytes = view.getInt32(OFF_V5_BLOCK_SIZE, le);
+  // Each block emits at most blockBytes >> 1 samples (1 initial predictor + blockSamples - 1
+  // nibbles; the final byte's high nibble is unused padding when blockSamples is even).
+  // Synthetic 1-block fixtures that omit +0x20 fall back to numSamples.
+  const blockSamples = blockBytes > 0 ? blockBytes >> 1 : numSamples;
   const out = new Float32Array(numSamples);
   let n = 0;
   for (let b = 0; b < blocks && n < numSamples; b++) {
-    let at = view.getInt32(OFF_DATA_START + b * 4, le);
-    const end = Math.min(data.length, b + 1 <= blocks ? view.getInt32(OFF_DATA_START + (b + 1) * 4, le) : data.length);
-    if (at + 3 > end) break;
-    let pred = view.getInt16(at, le);
-    let index = Math.min(88, Math.max(0, data[at + 2]));
-    at += 3;
-    out[n++] = pred / 32768;
-    const nibble = (code: number): void => {
-      const step = IMA_STEP[index];
-      let diff = step >> 3;
-      if (code & 4) diff += step;
-      if (code & 2) diff += step >> 1;
-      if (code & 1) diff += step >> 2;
-      pred = Math.max(-32768, Math.min(32767, code & 8 ? pred - diff : pred + diff));
-      index = Math.min(88, Math.max(0, index + IMA_INDEX[code]));
-      if (n < numSamples) out[n++] = pred / 32768;
-    };
-    for (; at < end && n < numSamples; at++) {
-      nibble(data[at] & 0xf);
-      nibble(data[at] >> 4);
-    }
+    const at = view.getInt32(OFF_DATA_START + b * 4, le);
+    const end = Math.min(data.length, view.getInt32(OFF_DATA_START + (b + 1) * 4, le));
+    const limit = Math.min(numSamples, n + blockSamples);
+    if (at < 0 || at + 3 > end) break;
+    n = decodeImaBlock(data, view, le, at, end, out, n, limit);
   }
   return n === numSamples ? out : out.subarray(0, n);
 }

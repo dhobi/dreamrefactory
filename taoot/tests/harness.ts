@@ -148,7 +148,9 @@ export function declareStoryGlobals(session: GameSession, edition?: string): voi
     const index = gamefiles(root, edition);
     const declare = (stmts: Stmt[]): void => {
       for (const st of stmts) {
-        if (st.t === "decl" && st.kind === "global") for (const n of st.names) names.add(n.toLowerCase());
+        if (st.t === "decl" && st.kind === "global") {
+          for (const n of st.names) if (typeof n === "string") names.add(n.toLowerCase());
+        }
         for (const inner of [
           "body" in st ? st.body : undefined,
           "else_" in st ? st.else_ : undefined,

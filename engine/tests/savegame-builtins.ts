@@ -49,6 +49,20 @@ test("a host that throws still thaws the world", async () => {
   expect(s.frozen).toBe(false);
 });
 
+test("a v5 loop that cannot be saved explains the refusal before any download", async () => {
+  const { s, notes, logs, call } = session();
+  s.isV5 = true;
+  let saved = 0;
+  s.onSaveGame = () => void saved++;
+  s.scheduler.makeLoop("prop", "stove", "cooked", 1, ['a"b']);
+  await call("savegame", "2");
+  expect(saved).toBe(0);
+  expect(notes[0]).toMatch(/stove.*cooked.*quote/i);
+  expect(logs.some((line) => line.includes("cooked"))).toBe(true);
+  expect(s.scheduler.loops[0].args).toEqual(['a"b']);
+  expect(s.frozen).toBe(false);
+});
+
 test("nothing to save asks the host nothing", async () => {
   const { s, logs, call } = session();
   s.snapshotSave = () => null;

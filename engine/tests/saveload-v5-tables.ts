@@ -68,6 +68,59 @@ test("loops: a kind the table cannot hold is left out; timed and paused ones rou
   ]);
 });
 
+test("loops preserve a full 127-byte call and quoted commas, spaces and parentheses", async () => {
+  const { s } = await session();
+  const args = ["x".repeat(117)];
+  const mixed = ["  red, (blue)  ", "", -42, "café"];
+  s.scheduler.loops.push(loop("prop", "stove", { handler: "cooked", args }), loop("prop", "pan", { args: mixed }));
+  const bytes = encodeLoops(s);
+  expect(bytes[0x1e]).toBe(127);
+  const { s: t } = await session();
+  decodeLoops(t, bytes);
+  expect(t.scheduler.loops.map((l) => l.args)).toEqual([args, mixed]);
+});
+
+test("loops refuse lossy writes instead of changing the saved callback", async () => {
+  const { s } = await session();
+  for (const arg of ['a"b', "x".repeat(118), "中", 1.5, NaN]) {
+    s.scheduler.loops.length = 0;
+    s.scheduler.loops.push(loop("prop", "stove", { handler: "cooked", args: [arg] }));
+    expect(() => encodeLoops(s)).toThrow(/stove.*cooked/);
+  }
+  s.scheduler.loops.length = 0;
+  s.scheduler.loops.push(loop("prop", "target-too-long!"));
+  expect(() => encodeLoops(s)).toThrow(/target-too-long/);
+});
+
+test("v5 loads bare handlers and preserves spaced string arguments alongside scalars", async () => {
+  const { s } = await session();
+  s.scheduler.loops.push(loop("prop", "pan"), loop("prop", "pot"));
+  const bytes = encodeLoops(s);
+  pstr(bytes, 0x1e, "stir");
+  pstr(bytes, TABLE.loops.stride + 0x1e, 'cooked(  "  a,)"  , +2, false, true  )');
+  const { s: t } = await session();
+  decodeLoops(t, bytes);
+  expect(t.scheduler.loops.map((l) => [l.handler, l.args ?? []])).toEqual([
+    ["stir", []],
+    ["cooked", ["  a,)", 2, 0, 1]],
+  ]);
+});
+
+test("a malformed saved call is logged and skipped without losing the next slot", async () => {
+  const { s } = await session();
+  const broken = ['cooked("a"b")', 'cooked("truncated', "cooked(1,,2)", "cooked(1,)", "cooked(,2)", "()", ""];
+  for (const call of broken) s.scheduler.loops.push(loop("prop", "bad" + call.length));
+  s.scheduler.loops.push(loop("prop", "pan"), loop("prop", "badtarget"), loop("prop", "good"));
+  const bytes = encodeLoops(s);
+  broken.forEach((call, i) => pstr(bytes, i * TABLE.loops.stride + 0x1e, call));
+  bytes[broken.length * TABLE.loops.stride + 0x1e] = 128;
+  bytes[(broken.length + 1) * TABLE.loops.stride + 0x0e] = 16;
+  const { s: t, logs } = await session();
+  decodeLoops(t, bytes);
+  expect(t.scheduler.loops.map((l) => l.name)).toEqual(["good"]);
+  expect(logs.filter((l) => l.includes("opengame"))).toHaveLength(broken.length + 2);
+});
+
 test("loops: past the table's slots, the rest are left out", async () => {
   const { s, logs } = await session();
   for (let k = 0; k <= TABLE.loops.slots; k++) s.scheduler.loops.push(loop("flat", `f${k}`));

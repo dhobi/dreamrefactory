@@ -712,6 +712,23 @@ export class AudioLibrary {
   }
 
   /**
+   * Look up a one-shot in a bank's `singles` map: try the exact lowercased name
+   * first (DreamFactory 5 banks such as My Disney Kitchen's store 1,126 of 1,374
+   * identifiers with a literal `.wav` suffix, e.g. `click1.wav`), and fall back
+   * to stripping a trailing `.wav` for earlier scripts that append `.wav` to
+   * suffixless bank entries.
+   */
+  private static singleKey(bank: AudioBank, identifier: string): string | null {
+    const exact = identifier.toLowerCase();
+    if (bank.singles.has(exact)) return exact;
+    if (exact.endsWith(".wav")) {
+      const bare = exact.slice(0, -4);
+      if (bank.singles.has(bare)) return bare;
+    }
+    return null;
+  }
+
+  /**
    * A DreamFactory 1 sound's channel PRIORITY, the dword at +0x39 of its
    * record: `bank index << 16 | record number`, renumbered at every
    * `opentrackfile` (0x407e50) — a bank opened later outranks, and within a
@@ -719,11 +736,10 @@ export class AudioLibrary {
    * first that has it, as {@link sound} finds it.
    */
   soundPriorityV1(identifier: string): number {
-    const key = identifier.toLowerCase().replace(/\.wav$/, "");
     let i = 0;
     for (const { bank } of this.banks.values()) {
-      const ref = bank.singles.get(key);
-      if (ref) return (i << 16) | ref.containerLoc;
+      const key = AudioLibrary.singleKey(bank, identifier);
+      if (key !== null) return (i << 16) | bank.singles.get(key)!.containerLoc;
       i++;
     }
     return 0;
@@ -737,13 +753,15 @@ export class AudioLibrary {
    * when no open bank has the sound.
    */
   soundPriorityV4(identifier: string): number {
-    const key = identifier.toLowerCase().replace(/\.wav$/, "");
     let i = 0;
     for (const { bank } of this.banks.values()) {
-      let r = 0;
-      for (const name of bank.singles.keys()) {
-        r++;
-        if (name === key) return (i << 16) | r;
+      const key = AudioLibrary.singleKey(bank, identifier);
+      if (key !== null) {
+        let r = 0;
+        for (const name of bank.singles.keys()) {
+          r++;
+          if (name === key) return (i << 16) | r;
+        }
       }
       i++;
     }
@@ -800,10 +818,10 @@ export class AudioLibrary {
   }
 
   sound(identifier: string): DecodedAudio | null {
-    const key = identifier.toLowerCase().replace(/\.wav$/, "");
     for (const [bankKey, { file, bank }] of this.banks) {
-      const ref = bank.singles.get(key);
-      if (!ref) continue;
+      const key = AudioLibrary.singleKey(bank, identifier);
+      if (key === null) continue;
+      const ref = bank.singles.get(key)!;
       const ck = `${bankKey}|${key}`;
       const hit = this.cache.get(ck);
       if (hit) return hit;

@@ -1,5 +1,7 @@
 import { latin1, writeNameAt } from "./binary";
 import { DFContainerFile, patchContainerData, readContainerFile } from "./container";
+import { FrameBuffer } from "./image";
+import { decodeFrameV5, isKeyFrameV5, isV5Frame, paletteV5 } from "./image-v5";
 import { versionOf, type DfVersion } from "./version";
 
 /**
@@ -66,6 +68,37 @@ export interface StgRegion {
   /** byte offset of this 32-byte record in the flat's click-logic container
    *  (edit target — see {@link patchRegionName} / {@link patchRegionRect}) */
   record: number;
+}
+
+/**
+ * DreamFactory 5 stage tile grid, read from container 0 at +0x18..+0x1f
+ * (MDKitchen.exe 0x412dc2..0x412de6). When `rows > 1 || cols > 1`, each flat's
+ * `locationFrame` is a `TILE` container rather than a single `STEP`
+ * (0x4159c3, 0x416b63).
+ */
+export interface StgTileGrid {
+  rows: number;
+  cols: number;
+  tileWidth: number;
+  tileHeight: number;
+}
+
+/**
+ * One 28-byte tile record inside a DreamFactory 5 `TILE` container (from +0x20,
+ * after the 24-byte v5 prefix and the i32 tile count at +0x1c). Each record
+ * points to a `STEP` container with its own 256-colour palette.
+ */
+export interface StgTile {
+  row: number;
+  col: number;
+  /** container index of this tile's `STEP` picture */
+  location: number;
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  /** unpadded byte size of the referenced `STEP` container */
+  size: number;
 }
 
 export interface StgFile {
@@ -150,6 +183,12 @@ export interface StgFile {
    * convention" would be a gap of ours, not the format's (#325).
    */
   mainScriptLocation: number;
+  /**
+   * DreamFactory 5 tile grid (container 0 +0x18..+0x1f). Present on v5 stages;
+   * when `rows > 1 || cols > 1` each flat's frame container is a `TILE`
+   * directory whose tiles are individual `STEP` containers.
+   */
+  tileGrid?: StgTileGrid;
   flats: StgFlat[];
 }
 
@@ -207,6 +246,111 @@ export const FLAT_NAME_FIELD = 15;
 export const REGION_NAME_FIELD = 15;
 /** the stage's own name field, which abuts the flat count 16 bytes later */
 export const STAGE_NAME_FIELD = 15;
+
+/** is this container a DreamFactory 5 `TILE` directory (`00 00 05 00 "ELIT"`)? */
+export function isV5Tile(data: Uint8Array): boolean {
+  return (
+    data.length >= 0x20 &&
+    data[0] === 0 &&
+    data[1] === 0 &&
+    data[2] === 5 &&
+    data[3] === 0 &&
+    data[4] === 0x45 &&
+    data[5] === 0x4c &&
+    data[6] === 0x49 &&
+    data[7] === 0x54
+  );
+}
+
+/**
+ * Decode a DreamFactory 5 `TILE` container's tile table: 24-byte prefix, i32
+ * count at +0x1c, then 28-byte records from +0x20: two i32 zeros, i16 row,
+ * i16 col, i32 STEP container index, i16 top/left/bottom/right, i32 size.
+ * Verified against MDKitchen.exe 0x415a69 / 0x4167df and all 25 TILE
+ * containers in My Disney Kitchen.
+ */
+export function readStgTiles(data: Uint8Array): StgTile[] {
+  if (!isV5Tile(data)) return [];
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = v.getInt32(0x1c, true);
+  if (count < 0 || 0x20 + count * 28 > data.length) return [];
+  const out: StgTile[] = [];
+  for (let i = 0; i < count; i++) {
+    const o = 0x20 + i * 28;
+    out.push({
+      row: v.getInt16(o + 8, true),
+      col: v.getInt16(o + 10, true),
+      location: v.getInt32(o + 12, true),
+      top: v.getInt16(o + 16, true),
+      left: v.getInt16(o + 18, true),
+      bottom: v.getInt16(o + 20, true),
+      right: v.getInt16(o + 22, true),
+      size: v.getInt32(o + 24, true),
+    });
+  }
+  return out;
+}
+
+function blitTileRGBA(
+  step: Uint8Array,
+  tile: StgTile,
+  fb: FrameBuffer,
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): void {
+  if (!isKeyFrameV5(step)) fb.pixels.fill(0);
+  const d = decodeFrameV5(step, fb);
+  const pal = paletteV5(step);
+  const rectH = tile.bottom > tile.top ? tile.bottom - tile.top : d.height;
+  const rectW = tile.right > tile.left ? tile.right - tile.left : d.width;
+  const y0 = Math.max(0, -tile.top);
+  const x0 = Math.max(0, -tile.left);
+  const y1 = Math.min(d.height, rectH, height - tile.top);
+  const x1 = Math.min(d.width, rectW, width - tile.left);
+  for (let y = y0; y < y1; y++) {
+    const srcRow = y * d.width;
+    const dstRow = (tile.top + y) * width + tile.left;
+    for (let x = x0; x < x1; x++) {
+      const p = fb.pixels[srcRow + x] * 4;
+      const o = (dstRow + x) * 4;
+      rgba[o] = pal[p];
+      rgba[o + 1] = pal[p + 1];
+      rgba[o + 2] = pal[p + 2];
+      rgba[o + 3] = 255;
+    }
+  }
+}
+
+/**
+ * Decode a DreamFactory 5 tiled flat (`TILE` container) into one true-colour
+ * RGBA image. Each tile is its own `STEP` with its own 256-colour palette
+ * (My Disney Kitchen's `kitchen.stag` has 20 tiles and up to 20 distinct
+ * palettes per 2400×480 flat), so the joined picture cannot share one CLUT.
+ */
+export function decodeTiledV5(
+  file: DFContainerFile,
+  tileData: Uint8Array,
+  hintWidth = 0,
+  hintHeight = 0,
+): { rgba: Uint8ClampedArray; width: number; height: number } {
+  const tiles = readStgTiles(tileData);
+  let width = Math.max(0, hintWidth);
+  let height = Math.max(0, hintHeight);
+  for (const t of tiles) {
+    if (t.right > width) width = t.right;
+    if (t.bottom > height) height = t.bottom;
+  }
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
+  const fb = new FrameBuffer();
+  for (const t of tiles) {
+    const step = file.containers[t.location];
+    if (!step || step.gap || !isV5Frame(step.data)) continue;
+    blitTileRGBA(step.data, t, fb, rgba, width, height);
+  }
+  return { rgba, width, height };
+}
 
 
 /**
@@ -272,6 +416,14 @@ export function readStgFile(data: Uint8Array): StgFile {
     refName = latin1(c0.subarray(C0.refName + 1, C0.refName + 1 + n));
   }
   const mainScriptLocation = v.getInt32(C0.mainScript, true);
+  let tileGrid: StgTileGrid | undefined;
+  if (version === 5 && c0.length >= 0x20) {
+    const rows = v.getInt16(0x18, true);
+    const cols = v.getInt16(0x1a, true);
+    const tileHeight = v.getInt16(0x1c, true);
+    const tileWidth = v.getInt16(0x1e, true);
+    if (rows > 0 && cols > 0) tileGrid = { rows, cols, tileWidth, tileHeight };
+  }
   const count = v.getInt32(C0.flatCount, true);
   const flats: StgFlat[] = [];
   let off = C0.flats;
@@ -298,6 +450,7 @@ export function readStgFile(data: Uint8Array): StgFile {
   }
   return {
     file, version, paletteRaw, refName, mainScriptLocation,
+    ...(tileGrid ? { tileGrid } : {}),
     screen: { width: screenW, height: screenH }, flats,
   };
 }

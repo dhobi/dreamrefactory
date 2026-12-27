@@ -131,7 +131,7 @@ function fixture(waitFlags = 1): Uint8Array {
   const data = [head, picture, ...logic, table, encodeAudioContainer(pcm)];
   return writeContainerFile({
     order: "le", headerRaw: new Uint8Array(1024),
-    header: { fourCC: 0, fileSize: 0, containerCount: data.length, type: 0, gapWhere: 0 },
+    header: { fourCC: 0, fileSize: 0, containerCount: data.length, free: [] },
     containers: data.map((d, id) => ({ id, data: d })),
   });
 }

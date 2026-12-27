@@ -93,3 +93,43 @@ test("scrollflat goes to the mid flat and the destination, and only with four ar
   expect(went).toEqual(["mid", "dest", "one"]);
   expect(await call("plugin", "scrollflat")).toBe(0);
 });
+
+test("playsmacker dispatches path, point, flags and volume, and awaits modally when enabled", async () => {
+  const { session, logs, call } = harness();
+  expect(await call("plugin", "playsmacker")).toBe(0);
+  expect(logs.at(-1)).toBe(`plugin("playsmacker"): called with no file`);
+
+  const seen: { file: string; opts: unknown }[] = [];
+  let release!: () => void;
+  session.onPlaySmacker = (file, opts) => {
+    seen.push({ file, opts });
+    return new Promise<void>((r) => {
+      release = r;
+    });
+  };
+
+  // headless without modalMovies: starts and returns 0 synchronously
+  expect(await call("plugin", "playsmacker", "Recipe:bbr:V001.smk", packPoint(89, 84), 3)).toBe(0);
+  expect(seen).toEqual([
+    { file: "Recipe:bbr:V001.smk", opts: { x: 89, y: 84, flags: 3, volume: 1 } },
+  ]);
+
+  // with modalMovies: blocks until onPlaySmacker resolves, mapping SmakPlug volume table
+  session.modalMovies = true;
+  let settled = false;
+  const pending = Promise.resolve(
+    call("pluginfx", "playsmacker", "clip.smk", packPoint(-1000, -1000), 5, 1),
+  ).then((v) => {
+    settled = true;
+    return v;
+  });
+  await Promise.resolve();
+  expect(settled).toBe(false);
+  expect(seen.at(-1)).toEqual({
+    file: "clip.smk",
+    opts: { x: -1000, y: -1000, flags: 5, volume: 0.5 },
+  });
+  release();
+  expect(await pending).toBe(0);
+  expect(settled).toBe(true);
+});

@@ -100,7 +100,23 @@ const BIN_PREC: Record<number, { op: string; prec: number }> = {
 
 export class ParseError extends Error {}
 
-/** which declaration a declaring opcode makes — `dumppermanent` drops like `dumpglobal` */
+/**
+ * A malformed expression that the original engine turns into a runtime error
+ * when reached (e.g. a stray operator like `-1 = = substring (…)` in My Disney
+ * Kitchen's `MAC.shop` #52, which raises 0xe at MDKitchen.exe 0x411250 ->
+ * 0x41ab12). Extends ParseError so an uncaught one (such as a lone operator at
+ * statement start) still fails the parse.
+ */
+class ExprFault extends ParseError {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** which declaration a declaring opcode makes */
 function declKind(id: number): Extract<Stmt, { t: "decl" }>["kind"] {
   switch (id) {
     case OP.GLOBAL:
@@ -110,8 +126,9 @@ function declKind(id: number): Extract<Stmt, { t: "decl" }>["kind"] {
     case OP.LOCAL:
       return "local";
     case OP.DUMPGLOBAL:
-    case OP.DUMPPERMANENT:
       return "dumpglobal";
+    case OP.DUMPPERMANENT:
+      return "dumppermanent";
     default:
       return "dumplocal";
   }
@@ -252,6 +269,54 @@ class Parser {
     return this.pos >= this.toks.length;
   }
   /**
+   * A comma inside the outer parentheses marks a list of declarations.
+   * In a single expression, a nested call can have its own commas.
+   */
+  private wrappedDeclList(): boolean {
+    if (!this.atOp(OP.LPAREN)) return false;
+    let depth = 1;
+    for (let i = this.pos + 1; i < this.toks.length; i++) {
+      const t = this.toks[i];
+      if (t.kind === "break") break;
+      if (t.kind !== "op") continue;
+      if (t.id === OP.LPAREN) depth++;
+      if (t.id === OP.RPAREN) depth--;
+      if (depth === 0) break;
+      if (t.id === OP.COMMA && depth === 1) return true;
+    }
+    return false;
+  }
+  /**
+   * Is the next token a literal variable name in a declaration rather than an
+   * expression to evaluate? MDKitchen.exe 0x410600 takes a variable token as
+   * written only when the token after it is neither an operator (8000..8014)
+   * nor `(` (4018); anything else is evaluated as an expression (0x412970,
+   * 0x412ac0) and must yield a string (0x4105b0).
+   */
+  private isPlainDeclName(): boolean {
+    const cur = this.peek();
+    if (cur?.kind !== "var") return false;
+    const after = this.toks[this.pos + 1];
+    return !(after?.kind === "op" && ((after.id >= 8000 && after.id <= 8014) || after.id === OP.LPAREN));
+  }
+  /**
+   * Parse an expression whose stray-operator typo should cost only this
+   * statement when reached rather than discarding the whole script container.
+   * Consumes the rest of the line on ExprFault so enclosing block closers
+   * (`endif`, `endwhile`, `endswitch`) still balance.
+   */
+  private parseExprOrFault(): Expr {
+    try {
+      return this.parseExpr();
+    } catch (e) {
+      if (e instanceof ExprFault) {
+        this.skipLine();
+        return { t: "fault", code: e.code, why: e.message };
+      }
+      throw e;
+    }
+  }
+  /**
    * Consume a `()` that carries no arguments, where the grammar wants no argument
    * list at all — see the note on `exitcode`/`passcode` in {@link parseStmt}.
    *
@@ -350,20 +415,35 @@ class Parser {
     const nameTok = this.next();
     if (nameTok?.kind !== "var") throw new ParseError("expected code block name");
     const params: string[] = [];
-    this.expectOp(OP.LPAREN, "(");
-    while (!this.atOp(OP.RPAREN)) {
-      const p = this.next();
-      if (p?.kind !== "var") throw new ParseError("expected parameter name");
-      params.push(p.name);
-      if (this.atOp(OP.COMMA)) this.pos++;
+    let body: Stmt[];
+    if (this.atOp(OP.LPAREN)) {
+      this.pos++; // (
+      while (!this.atOp(OP.RPAREN)) {
+        const p = this.next();
+        if (p?.kind !== "var") throw new ParseError("expected parameter name");
+        params.push(p.name);
+        if (this.atOp(OP.COMMA)) this.pos++;
+      }
+      this.pos++; // )
+      // A handler ends at `endcode` OR at the next `code` (start of the following
+      // handler). Some compiled scripts end a handler with a bare `exitcode` and
+      // NO `endcode` — e.g. TAOOT's TURBINE slider boilsound — and stopping only at
+      // `endcode` made this block swallow the entire next handler (calcswitchdeg
+      // vanished, so the slider's `calcswitchdeg()` resolved to 0 and pinned it).
+      body = this.parseBlock([OP.ENDCODE, OP.CODE]);
+    } else if (this.peek()?.kind === "break") {
+      // A handler with no `()` parameter list at all — My Disney Kitchen's
+      // `foodsources.shop` #83 has `code knifeback` ahead of `whereishome ()`.
+      // MDKitchen.exe skips past it by `code` (0x411849) when dispatching other
+      // handlers and raises error 2 only when that handler is called (0x41190e).
+      body = [
+        { t: "fault", code: 2, why: `expected ( after code ${nameTok.name}`, always: true },
+        ...this.parseBlock([OP.ENDCODE, OP.CODE]),
+      ];
+    } else {
+      this.expectOp(OP.LPAREN, "(");
+      body = [];
     }
-    this.pos++; // )
-    // A handler ends at `endcode` OR at the next `code` (start of the following
-    // handler). Some compiled scripts end a handler with a bare `exitcode` and
-    // NO `endcode` — e.g. TAOOT's TURBINE slider boilsound — and stopping only at
-    // `endcode` made this block swallow the entire next handler (calcswitchdeg
-    // vanished, so the slider's `calcswitchdeg()` resolved to 0 and pinned it).
-    const body = this.parseBlock([OP.ENDCODE, OP.CODE]);
     if (this.atOp(OP.ENDCODE)) this.pos++; // consume endcode when present
     return { name: nameTok.name, params, body };
   }
@@ -409,6 +489,36 @@ class Parser {
     return { t: "fault", code: 0x1b, why: `more on the line: ${at}` };
   }
 
+  private parseDeclNames(): (string | Expr)[] {
+    const names: (string | Expr)[] = [];
+    const wrapped = this.wrappedDeclList();
+    if (wrapped) this.pos++;
+    // A name is taken literally only when it is a bare variable token not
+    // followed by an operator (8000..8014) or `(` (MDKitchen.exe 0x410600).
+    // Otherwise it is an expression evaluated to a string at runtime
+    // (0x412970 declare, 0x412ac0 drop, 0x4105b0 string check):
+    // `global "q" @ me`, `dumpglobal ("name")`, `dumpglobal (oldtheme)`.
+    for (;;) {
+      if (this.isPlainDeclName()) {
+        names.push((this.next() as Extract<Token, { kind: "var" }>).name);
+      } else {
+        names.push(this.parseExpr());
+      }
+      // a v5 ARRAY — `global jrep [ 20 ]`. The size is not kept: an element
+      // is a variable of its own (see the "index" expression), so there is
+      // nothing to allocate, and no script reads outside what it declared.
+      if (this.atOp(OP.LBRACK)) {
+        this.pos++;
+        this.parseExpr();
+        this.expectOp(OP.RBRACK, "]");
+      }
+      if (this.atOp(OP.COMMA)) this.pos++;
+      else break;
+    }
+    if (wrapped) this.expectOp(OP.RPAREN, ")");
+    return names;
+  }
+
   private parseStmt(): Stmt {
     const t = this.peek();
     if (!t) throw new ParseError("unexpected end of script");
@@ -428,27 +538,7 @@ class Parser {
           // keeps permanents in the BOOTFILE, not in a `.save` (savegame-v5.md).
           // What makes it OUTLIVE a session is not modelled yet.
           const kind = declKind(t.id);
-          const names: string[] = [];
-          // v5 writes `dumpglobal (oldtheme)` as well as the bare form
-          const wrapped = this.atOp(OP.LPAREN);
-          if (wrapped) this.pos++;
-          for (;;) {
-            const n = this.next();
-            if (n?.kind !== "var") throw new ParseError(`expected name after ${kind}`);
-            names.push(n.name);
-            // a v5 ARRAY — `global jrep [ 20 ]`. The size is not kept: an element
-            // is a variable of its own (see the "index" expression), so there is
-            // nothing to allocate, and no script reads outside what it declared.
-            if (this.atOp(OP.LBRACK)) {
-              this.pos++;
-              this.parseExpr();
-              this.expectOp(OP.RBRACK, "]");
-            }
-            if (this.atOp(OP.COMMA)) this.pos++;
-            else break;
-          }
-          if (wrapped) this.expectOp(OP.RPAREN, ")");
-          return { t: "decl", kind, names };
+          return { t: "decl", kind, names: this.parseDeclNames() };
         }
         /**
          * `exitcode` and `passcode` — and an EMPTY ARGUMENT LIST after either, if
@@ -484,11 +574,11 @@ class Parser {
         case OP.RETURN: {
           this.pos++;
           if (this.peek()?.kind === "break" || this.atEnd()) return { t: "return" };
-          return { t: "return", value: this.parseExpr() };
+          return { t: "return", value: this.parseExprOrFault() };
         }
         case OP.IF: {
           this.pos++;
-          const cond = this.parseExpr();
+          const cond = this.parseExprOrFault();
           const condEnd = this.pos;
           const body = this.headed(() => this.parseBlock([OP.ELSE, OP.ENDIF]));
           let else_: Stmt[] | undefined;
@@ -504,7 +594,7 @@ class Parser {
         }
         case OP.SWITCH: {
           this.pos++;
-          const subject = this.parseExpr();
+          const subject = this.parseExprOrFault();
           // dead statements before the first case exist in the corpus; the
           // engine jumps straight to the matching case, so parse and drop them
           const arms = [OP.CASE, OP.DEFAULT, OP.ENDSWITCH];
@@ -533,7 +623,7 @@ class Parser {
         }
         case OP.WHILE: {
           this.pos++;
-          const cond = this.parseExpr();
+          const cond = this.parseExprOrFault();
           const body = this.headed(() => this.parseBlock([OP.ENDWHILE]));
           this.expectOp(OP.ENDWHILE, "endwhile");
           return { t: "while", cond, body };
@@ -569,7 +659,11 @@ class Parser {
         return { t: "stray", id: t.id, name: t.name };
       }
       // engine command as statement, e.g. cursor ("touch")
-      const call = this.parseExpr();
+      if (isOperatorOpcode(t.id)) {
+        throw new ParseError(`unexpected operator in expression: ${t.name} (${t.id})`);
+      }
+      const call = this.parseExprOrFault();
+      if (call.t === "fault") return { ...call, always: true };
       if (call.t !== "call")
         throw new ParseError(`expected statement, got expression ${JSON.stringify(call)}`);
       return { t: "callstmt", call };
@@ -580,7 +674,7 @@ class Parser {
       const after = this.toks[this.pos + 1];
       if (this.isOp(after, OP.ASSIGN_EQ)) {
         this.pos += 2;
-        return { t: "assign", name: t.name, value: this.parseExpr() };
+        return { t: "assign", name: t.name, value: this.parseExprOrFault() };
       }
       if (this.isOp(after, OP.LBRACK)) {
         // `jrep [ index ] = 1`, a v5 array element
@@ -588,10 +682,11 @@ class Parser {
         const index = this.parseExpr();
         this.expectOp(OP.RBRACK, "]");
         this.expectOp(OP.ASSIGN_EQ, "=");
-        return { t: "assign", name: t.name, index, value: this.parseExpr() };
+        return { t: "assign", name: t.name, index, value: this.parseExprOrFault() };
       }
       if (this.isOp(after, OP.LPAREN)) {
-        const call = this.parseExpr();
+        const call = this.parseExprOrFault();
+        if (call.t === "fault") return { ...call, always: true };
         if (call.t !== "call")
           throw new ParseError(`bare expression statement: ${JSON.stringify(call)}`);
         return { t: "callstmt", call };
@@ -673,7 +768,7 @@ class Parser {
               return { t: "call", name: t.name, id: t.id, args: [] };
             }
         }
-        throw new ParseError(`unexpected operator in expression: ${t.name} (${t.id})`);
+        throw new ExprFault(0xe, `unexpected operator in expression: ${t.name} (${t.id})`);
       case "break":
         throw new ParseError("unexpected line break in expression");
     }

@@ -41,6 +41,7 @@
  */
 import { indexedToRGBA } from "@dreamfactory/engine/df/image";
 import { GameSession } from "@dreamfactory/engine/runtime/session";
+import type { SmackerPlayOpts } from "@dreamfactory/engine/runtime/plugins";
 import { DrawSignature } from "@dreamfactory/engine/runtime/signature";
 import { subtitleFont, wrapText } from "./fonts";
 import type { CaptionLine } from "@dreamfactory/engine/runtime/session";
@@ -359,6 +360,7 @@ export class ScreenDirector {
     // (a shell overrides this with a fetch-first version for on-demand movies —
     // GameHost.activateSet, and every game's main.ts)
     session.onPlayMovie = (name, startFrame) => this.playMovie(name, startFrame);
+    session.onPlaySmacker = (name, opts) => this.playSmacker(name, opts);
     /*
      * `hittest(point)`: what is under a screen pixel, and the port's click
      * priority in one place.
@@ -701,6 +703,7 @@ export class ScreenDirector {
     sig.ref(s.fade.snapshot).num(s.fade.level);
     sig.str(this.movies.playingFile ?? "").num(this.movies.framePos).num(this.movies.effectStep);
     sig.ref(this.room?.roomFrame() ?? null).ref(s.stageCtrl.flatImage());
+    sig.num(s.stageOrigin.x).num(s.stageOrigin.y);
     // DreamFactory 5's `screenbrightness`, added to the whole picture at present
     sig.num(s.screenBright[0]).num(s.screenBright[1]).num(s.screenBright[2]);
     sig.num(s.screenContrast[0]).num(s.screenContrast[1]).num(s.screenContrast[2]);
@@ -828,10 +831,15 @@ export class ScreenDirector {
     this.screen.clearFrame();
     const flat = this.session.stageCtrl.flatImage();
     if (flat) {
-      const flatPal = this.flatPalette(flat.palette);
-      const fbuf = this.screen.scratchFor(flat.width * flat.height * 4);
-      indexedToRGBA(flat.pixels, flat.width, flat.height, this.stageLit(flatPal), fbuf);
-      this.screen.blitTop(fbuf, flat.width, flat.height);
+      const flatPal = flat.rgba ? flat.palette : this.flatPalette(flat.palette);
+      if (flat.rgba) {
+        const at = this.session.stageOrigin;
+        this.screen.blitAt(this.stageRgba(flat.rgba), flat.width, flat.height, at.x, at.y);
+      } else {
+        const fbuf = this.screen.scratchFor(flat.width * flat.height * 4);
+        indexedToRGBA(flat.pixels, flat.width, flat.height, this.stageLit(flatPal), fbuf);
+        this.screen.blitTop(fbuf, flat.width, flat.height);
+      }
       this.compositeWorld(this.screen.frame, flatPal, null);
     }
     const cur = this.room?.roomFrame() ?? null;
@@ -868,6 +876,17 @@ export class ScreenDirector {
   flatBackdrop(): PuppetBackdrop | null {
     const flat = this.session.stageCtrl.flatImage();
     if (!flat) return null;
+    if (flat.rgba) {
+      return {
+        pixels: flat.pixels,
+        width: flat.width,
+        height: flat.height,
+        palette: flat.palette,
+        rgba: this.stageRgba(flat.rgba),
+        originX: this.session.stageOrigin.x,
+        originY: this.session.stageOrigin.y,
+      };
+    }
     return {
       pixels: flat.pixels,
       width: flat.width,
@@ -928,8 +947,8 @@ export class ScreenDirector {
       const covers =
         f.originX <= 0 &&
         f.originY <= 0 &&
-        f.width >= this.screen.width &&
-        f.height >= this.screen.height;
+        f.originX + f.width >= this.screen.width &&
+        f.originY + f.height >= this.screen.height;
       // ...so only a clip that leaves screen showing pays for the screen under
       // it (short-circuit: the full-screen 302 never build one), and where
       // there is no screen to show, black.
@@ -1154,7 +1173,7 @@ export class ScreenDirector {
    */
   private matteSeen: { pixels: Uint8Array; matte: boolean } | null = null;
 
-  private flatIsMatte(flat: { pixels: Uint8Array; width: number; height: number }): boolean {
+  private flatIsMatte(flat: { pixels: Uint8Array; width: number; height: number; rgba?: Uint8ClampedArray }): boolean {
     // A matte is a HOLE for a room view, so a game with no rooms cannot have
     // one — and asking would be worse than pointless. The scan below is sized in
     // the 512×384 conversation geometry (see PUPPET_ART_H), which is the geometry
@@ -1162,7 +1181,7 @@ export class ScreenDirector {
     // a SET-less game is exactly the case where it is not this game's. Timelapse's
     // flats are 640×480, and the top 264 rows of one being uniform would have
     // declared a hole in a picture that is the whole screen.
-    if (!this.room) return false;
+    if (!this.room || flat.rgba) return false;
     if (this.matteSeen?.pixels === flat.pixels) return this.matteSeen.matte;
     // PUPPET_ART_H is the interface-band split (SCREEN_H - BAND_H = 264) — the
     // rows a room view occupies, which is exactly the region a matte fills.
@@ -1217,6 +1236,7 @@ export class ScreenDirector {
     const dx = xr.x - f.posXraw;
     const dy = xr.y - f.posYraw;
     const { frame, width: sw, height: sh } = this.screen;
+    const hiddenRgba = hidden.rgba ? this.stageRgba(hidden.rgba) : null;
     for (let y = 0; y < f.height; y++) {
       const ty = dy + y;
       if (ty < 0 || ty >= sh || ty >= hidden.height) continue;
@@ -1224,11 +1244,18 @@ export class ScreenDirector {
         const tx = dx + x;
         if (tx < 0 || tx >= sw || tx >= hidden.width) continue;
         if (!f.opaque[y * f.width + x]) continue;
-        const pal = hidden.pixels[ty * hidden.width + tx] * 4;
         const d = (ty * sw + tx) * 4;
-        frame[d] = flatPal[pal];
-        frame[d + 1] = flatPal[pal + 1];
-        frame[d + 2] = flatPal[pal + 2];
+        if (hiddenRgba) {
+          const s = (ty * hidden.width + tx) * 4;
+          frame[d] = hiddenRgba[s];
+          frame[d + 1] = hiddenRgba[s + 1];
+          frame[d + 2] = hiddenRgba[s + 2];
+        } else {
+          const pal = hidden.pixels[ty * hidden.width + tx] * 4;
+          frame[d] = flatPal[pal];
+          frame[d + 1] = flatPal[pal + 1];
+          frame[d + 2] = flatPal[pal + 2];
+        }
       }
     }
   }
@@ -1286,12 +1313,17 @@ export class ScreenDirector {
       // hole looks like a hole.
       if (!(this.session.viewShowing && cur) && this.flatIsMatte(flat)) return null;
       this.screen.clearFrame();
-      const flatPal = this.flatPalette(flat.palette);
-      const fbuf = this.screen.scratchFor(flat.width * flat.height * 4);
-      indexedToRGBA(flat.pixels, flat.width, flat.height, this.stageLit(flatPal), fbuf);
-      // a v5 fight moves its stage about (`stageorigin`); everywhere else it is 0,0
+      const flatPal = flat.rgba ? flat.palette : this.flatPalette(flat.palette);
+      // a v5 fight or scrolled tiled room moves its stage about (`stageorigin`);
+      // everywhere else it is 0,0
       const at = this.session.stageOrigin;
-      this.screen.blitAt(fbuf, flat.width, flat.height, at.x, at.y);
+      if (flat.rgba) {
+        this.screen.blitAt(this.stageRgba(flat.rgba), flat.width, flat.height, at.x, at.y);
+      } else {
+        const fbuf = this.screen.scratchFor(flat.width * flat.height * 4);
+        indexedToRGBA(flat.pixels, flat.width, flat.height, this.stageLit(flatPal), fbuf);
+        this.screen.blitAt(fbuf, flat.width, flat.height, at.x, at.y);
+      }
       if (this.session.viewShowing && cur) {
         // straight over the flat's top rows — scratch is free again, the flat
         // is already in the framebuffer
@@ -2355,6 +2387,51 @@ export class ScreenDirector {
     return this.rules.lightGroups ? groupPalette(pal, this.session.lights.stage) : pal;
   }
 
+  /** identity 256-entry RGBA ramp, passed through flatPalette/stageLit to colour-transform true-colour flats */
+  private static readonly IDENTITY_PALETTE = (() => {
+    const p = new Uint8ClampedArray(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      p[i * 4] = i;
+      p[i * 4 + 1] = i;
+      p[i * 4 + 2] = i;
+      p[i * 4 + 3] = 255;
+    }
+    return p;
+  })();
+  private flatRgbaCache: { src: Uint8ClampedArray; lut: Uint8ClampedArray; out: Uint8ClampedArray } | null = null;
+
+  /**
+   * Apply stage CLUT dim, display gamma, and v5 `stagebrightness`/`stagecontrast`
+   * to a true-colour tiled flat (`flat.rgba`). Memoised on `(src, lut)` so
+   * scrolling `stageorigin` across a 2400×480 tiled room does not re-shade it.
+   */
+  private stageRgba(src: Uint8ClampedArray): Uint8ClampedArray {
+    const lut = this.stageLit(this.flatPalette(ScreenDirector.IDENTITY_PALETTE));
+    const hit = this.flatRgbaCache;
+    if (hit?.src === src && hit.lut === lut) return hit.out;
+    let identity = true;
+    for (let i = 0; i < 256; i++) {
+      const o = i * 4;
+      if (lut[o] !== i || lut[o + 1] !== i || lut[o + 2] !== i) {
+        identity = false;
+        break;
+      }
+    }
+    if (identity) {
+      this.flatRgbaCache = { src, lut, out: src };
+      return src;
+    }
+    const out = new Uint8ClampedArray(src.length);
+    for (let i = 0; i < src.length; i += 4) {
+      out[i] = lut[src[i] * 4];
+      out[i + 1] = lut[src[i + 1] * 4 + 1];
+      out[i + 2] = lut[src[i + 2] * 4 + 2];
+      out[i + 3] = src[i + 3];
+    }
+    this.flatRgbaCache = { src, lut, out };
+    return out;
+  }
+
   private flatPalette(base: Uint8ClampedArray): Uint8ClampedArray {
     const gen = screenGammaGeneration();
     const hit = this.flatPal;
@@ -2381,6 +2458,14 @@ export class ScreenDirector {
   /** play a movie (chain) to its end; resolves when the sequence finishes */
   playMovie(fileName: string, startFrame = 0): Promise<void> {
     return this.movies.play(fileName, startFrame);
+  }
+
+  /** play a Smacker overlay (`plugin("playsmacker")`) to completion or abort */
+  playSmacker(fileName: string, opts: SmackerPlayOpts): Promise<void> {
+    return this.movies.playSmacker(fileName, opts, {
+      width: this.screen.width,
+      height: this.screen.height,
+    });
   }
 
   /** drop the movie on screen — a load replaces the screen under it */

@@ -10,7 +10,7 @@ import { Frame, Interpreter, ScriptError, ScriptInstance, Value } from "./interp
 import { ActorRuntime } from "./actors";
 import type { WorldCamera } from "./geometry";
 import { PropRuntime, type PropInstance } from "./props";
-import { PluginBus } from "./plugins";
+import { PluginBus, type SmackerPlayOpts } from "./plugins";
 import { seededRng } from "./rng";
 import { AudioLibrary, AudioSink, TimedAudio, type PlayHandle } from "./audio";
 import type { DecodedAudio } from "../df/audio";
@@ -1703,6 +1703,13 @@ export class GameSession {
    * default no-op resolve at once (movies don't render in tests).
    */
   onPlayMovie: (fileName: string, startFrame?: number) => void | Promise<void> = () => {};
+  /**
+   * host hook: `plugin("playsmacker", path, pt [, flags [, vol]])` (`SmakPlug.dll`).
+   * Plays a Smacker (`SMK2`/`SMK4`) overlay modally and resolves when the clip
+   * finishes or is aborted by Space / click / Escape per `opts.flags`. Headless
+   * default resolves immediately.
+   */
+  onPlaySmacker: (fileName: string, opts: SmackerPlayOpts) => void | Promise<void> = () => {};
 
   /**
    * Action-frame indices the currently/most-recently played movie reached — the

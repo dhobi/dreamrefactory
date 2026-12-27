@@ -78,14 +78,23 @@ export function registerMazeBuiltins(ctx: BuiltinCtx): void {
 
   // sysparam (n): the engine's own settings. v5 put it at 16026, which is v4's
   // `propspeed`, and the decoder does not know which engine a script is for —
-  // so a v5 game's `propspeed (7)` lands here (see DF5_OPCODES). RedJack asks
-  // two: 7, the button of the press being handled, and 10, the screen depth.
-  // The canvas is true-colour, so the depth is whatever the control panel last
-  // asked for (`doublebuffer`, builtins/df5.ts) — 32 until it asks.
+  // so a v5 game's `propspeed (7)` lands here (see DF5_OPCODES). Jump table in
+  // MDKitchen.exe 0x4174b0..0x417608: 1 = 64 (loop slots), 2/3 = 16, 4 = 200
+  // (prop limit, `glPropLimit`), 7 = pointer button, 8/9 = desktop width/height
+  // (0x410450 -> GetSystemMetrics SM_CXSCREEN / SM_CYSCREEN: 640x480 here),
+  // 10 = screen depth (`doublebuffer`, builtins/df5.ts, 32 until asked), 11 = 0.
   const sysparam = (n: number): number => {
-    if (n === 7) return session.pointerButton;
-    if (n === 10) return session.screenDepth;
-    return 0;
+    switch (n) {
+      case 1: return 64;
+      case 2:
+      case 3: return 16;
+      case 4: return 200;
+      case 7: return session.pointerButton;
+      case 8: return 640;
+      case 9: return 480;
+      case 10: return session.screenDepth;
+      default: return 0;
+    }
   };
   r("sysparam", (_i, [n]) => sysparam(toNum(n ?? 0)));
   // roadahead (scene, view): v4 asks the set's transitions (scene.ts); a v5

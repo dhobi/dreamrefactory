@@ -98,7 +98,7 @@ test("a v0 maze: the grid's facing bytes, and transitions that share films", () 
   const c1 = new Uint8Array([...u16(2), ...u16(3), ...new Uint8Array(grid.buffer)]);
   const frames = Array.from({ length: 6 }, () => ({ id: 0, data: new Uint8Array(8) }));
   const file: DFContainerFile = {
-    header: { fourCC: 0x00010000, fileSize: 0, containerCount: 8, type: 0, gapWhere: 0 },
+    header: { fourCC: 0x00010000, fileSize: 0, containerCount: 8, free: [] },
     containers: [{ id: 0, data: c0 }, { id: 1, data: c1 }, ...frames].map((c, i) => ({ ...c, id: i })),
     headerRaw: new Uint8Array(1024),
     order: "le",

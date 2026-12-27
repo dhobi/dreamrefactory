@@ -40,6 +40,7 @@ const PERMANENT = 4030, CLEARMENUS = 12114;
 
 test("the v5 ids only ever fill gaps in the v4 table", () => {
   for (const id of DF5_OPCODES.keys()) expect(OPCODES.has(id), `id ${id}`).toBe(false);
+  expect(DF5_OPCODES.get(16102)).toBe("appname");
 });
 
 test("a v5 script decodes: new ids by name, commented lines dropped", () => {

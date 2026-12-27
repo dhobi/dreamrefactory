@@ -40,6 +40,8 @@ import {
   REGION_NAME_FIELD,
   StgFile,
   StgRegion,
+  decodeTiledV5,
+  isV5Tile,
   patchFlatName,
   patchRegionName,
   patchRegionRect,
@@ -64,6 +66,8 @@ interface FlatImage {
   zOffset: number;
   /** a v5 flat's own palette (a STEP carries one); a v1/v4 flat uses the stage's */
   palette?: Uint8ClampedArray;
+  /** a v5 tiled flat's joined true-colour RGBA (each tile carries its own palette) */
+  rgba?: Uint8ClampedArray;
 }
 
 let stg: StgFile | null = null;
@@ -185,10 +189,23 @@ function imageAt(loc: number): FlatImage | null {
     const data = stg.file.containers[loc]?.data;
     if (!data) return null;
     try {
+      if (stg.version === 5 && isV5Tile(data)) {
+        const owner = stg.flats.find((f) => f.locationFrame === loc);
+        const tiled = decodeTiledV5(stg.file, data, owner?.width ?? stg.screen.width, owner?.height ?? stg.screen.height);
+        img = {
+          pixels: new Uint8Array(0),
+          width: tiled.width,
+          height: tiled.height,
+          zOffset: -1,
+          rgba: tiled.rgba,
+        };
+        imageCache.set(loc, img);
+        return img;
+      }
       const fb = new FrameBuffer();
       const v5 = isV5Frame(data);
       const under = v5 && isKeyFrameV5(data) ? null : previousImage(loc, data, v5);
-      if (under) {
+      if (under && !under.rgba) {
         fb.ensure(under.width, under.height);
         fb.pixels.set(under.pixels);
       }
@@ -229,7 +246,8 @@ function imageToCanvas(img: FlatImage, canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext("2d")!;
   if (!img.width || !img.height) return;
   const data = ctx.createImageData(img.width, img.height);
-  indexedToRGBA(img.pixels, img.width, img.height, img.palette ?? palette, data.data);
+  if (img.rgba) data.data.set(img.rgba);
+  else indexedToRGBA(img.pixels, img.width, img.height, img.palette ?? palette, data.data);
   ctx.putImageData(data, 0, 0);
 }
 

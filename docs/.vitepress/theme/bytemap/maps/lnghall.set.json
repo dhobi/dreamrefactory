@@ -8,7 +8,7 @@
    "size": 1024,
    "kind": "structure",
    "label": "file header",
-   "detail": "1024 fixed bytes, six of whose fields the engine reads — here: 109 containers, type 0"
+   "detail": "1024 fixed bytes, six of whose fields the engine reads — here: 109 containers, 0 freed numbers"
   },
   {
    "at": 1024,

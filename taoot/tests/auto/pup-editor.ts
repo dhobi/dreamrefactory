@@ -124,7 +124,7 @@ test("container writer: read(write(file)) preserves ids, data, and gaps", () => 
   const back = readContainerFile(bytes);
   expect(back.header.containerCount).toBe(file.containers.length);
   expect(back.header.fileSize).toBe(bytes.length);
-  expect(back.header.type).toBe(0);
+  expect(back.header.free).toEqual([]);
   expect(back.containers).toHaveLength(file.containers.length);
   for (let i = 0; i < file.containers.length; i++) {
     expect(back.containers[i].gap ?? false).toBe(file.containers[i].gap ?? false);

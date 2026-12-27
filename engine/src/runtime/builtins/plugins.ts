@@ -3,6 +3,7 @@ import { pointX, pointY } from "../point";
 import { CAMERA_ID_TAKEN, CAMERA_NO_PHOTO, CAMERA_OK, PHOTO_X, PHOTO_Y } from "../photos";
 import { BuiltinCtx } from "./context";
 import { checkMove } from "../checkers";
+import { smackerVolume } from "../plugins";
 
 /**
  * `plugin(name, …)` / `pluginfx(name, …)` — the native plugin bus.
@@ -186,6 +187,32 @@ export function registerPluginBuiltins(ctx: BuiltinCtx): void {
               await session.stageCtrl.gotoFlat(dest);
               return 0;
             })();
+          }
+          return 0;
+        }
+        case "playsmacker": {
+          /**
+           * RAD Game Tools Smacker overlay player (`SmakPlug.dll`, `0x20002584`).
+           * Signature: `plugin("playsmacker", path, pt [, flags [, vol]])`.
+           * Blocks modally while frames are driven (`hasRealFrames || modalMovies`),
+           * matching `playmovie`, and returns `0` (`xor ax, ax` at `0x20002b28`).
+           */
+          const fileName = toStr(rest[0] ?? "");
+          if (!fileName) {
+            log(`${cmd}("playsmacker"): called with no file`);
+            return 0;
+          }
+          const pt = toNum(rest[1] ?? 0);
+          const flags = rest.length >= 3 ? toNum(rest[2]) : 0;
+          const volume = rest.length >= 4 ? smackerVolume(toNum(rest[3])) : 1;
+          const done = session.onPlaySmacker(fileName, {
+            x: pointX(pt),
+            y: pointY(pt),
+            flags,
+            volume,
+          });
+          if (session.hasRealFrames || session.modalMovies) {
+            return Promise.resolve(done).then(() => 0);
           }
           return 0;
         }

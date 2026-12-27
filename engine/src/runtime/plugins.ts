@@ -137,6 +137,61 @@ export interface XRayReveal {
  * photographs ever get somewhere to live — has an obvious place to land, and so
  * that {@link reset} stays one call rather than a list a new field can fall off.
  */
+/**
+ * `plugin("playsmacker", path, pt [, flags [, vol]])` — RAD Game Tools Smacker
+ * (`SMK2`/`SMK4`) overlay player, shipped as `SmakPlug.dll` + `Smackw32.dll`
+ * in DreamFactory 5 titles such as *My Disney Kitchen* (30 recipe videos).
+ *
+ * Contract from `SmakPlug.dll` (`0x20002584..0x20002b2e`):
+ * - `pt`: top-left screen coordinates, or `(-1000, -1000)` (`0xfc18`) to centre
+ *   the clip in the game window (`0x20002878..0x20002936`).
+ * - `flags`: bitmask checked in the modal playback loop (`0x20002a4f..0x20002ab3`):
+ *   - bit 0 (`1`): Space aborts (`GetAsyncKeyState(0x20)`, `0x20002477`)
+ *   - bit 1 (`2`): mouse click aborts (`button()`, `0x20001c8b`)
+ *   - bit 2 (`4`): Escape aborts (`GetAsyncKeyState(0x1b)`, `0x20002491`)
+ *   - bit 3 (`8`): aspect-preserving fit to window (`0x2000275c..0x2000286f`)
+ * - `vol`: `0..9` (default `9`), mapped via jump table `0x20002b2f` to
+ *   `SmackVolumePan` `0..0x8000`; values outside `0..8` map to full volume
+ *   (`0x8000`, `0x20002691..0x200026ff`).
+ */
+export const SMK_ABORT_SPACE = 1;
+export const SMK_ABORT_CLICK = 2;
+export const SMK_ABORT_ESC = 4;
+export const SMK_FLAG_STRETCH = 8;
+/** Sentinel coordinates meaning "centre on screen" (`SmakPlug.dll 0x20002878`). */
+export const SMK_CENTER = -1000;
+
+/** `SmakPlug.dll` volume jump table (`0x200026a7..0x200026f8`), divided by `0x8000`. */
+const SMK_VOL_TABLE = [
+  0,
+  0x4000 / 0x8000,
+  0x6000 / 0x8000,
+  0x7000 / 0x8000,
+  0x7800 / 0x8000,
+  0x7c00 / 0x8000,
+  0x7e00 / 0x8000,
+  0x7f00 / 0x8000,
+  0x7f80 / 0x8000,
+  1,
+] as const;
+
+/** Map `SmakPlug.dll`'s volume argument (`0..9`, default `9`) to linear gain `0..1`. */
+export function smackerVolume(vol: number): number {
+  const n = Math.trunc(vol);
+  if (n >= 0 && n < SMK_VOL_TABLE.length) return SMK_VOL_TABLE[n];
+  return 1;
+}
+
+export interface SmackerPlayOpts {
+  /** Top-left screen coordinates, or `(-1000, -1000)` to centre in the screen. */
+  x: number;
+  y: number;
+  /** Abort / display bitmask (`SMK_ABORT_*`, `SMK_FLAG_STRETCH`). */
+  flags: number;
+  /** Audio volume `0..1`. */
+  volume: number;
+}
+
 export class PluginBus {
   /** the armed `plugin("xray", …)` reveal, or null */
   xray: XRayReveal | null = null;

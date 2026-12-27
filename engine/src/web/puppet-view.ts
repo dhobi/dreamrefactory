@@ -48,6 +48,9 @@ export interface PuppetBackdrop {
    * one — see CachedFrame.rgba). `pixels` still identifies the frame.
    */
   rgba?: Uint8ClampedArray;
+  /** screen offset the backdrop is blitted at (`session.stageOrigin` for scrolled v5 stages) */
+  originX?: number;
+  originY?: number;
 }
 
 /**
@@ -213,6 +216,9 @@ export class PuppetView {
     /** the backdrop this composite was built over, by identity */
     pixels: Uint8Array | null;
     palette: Uint8ClampedArray | null;
+    backdropRgba: Uint8ClampedArray | null;
+    originX: number;
+    originY: number;
   } | null = null;
   /**
    * decoded puppet layer frames, keyed by "<pup name>:<container loc>". The
@@ -390,10 +396,16 @@ export class PuppetView {
      */
     const backdropPixels = backdrop?.pixels ?? null;
     const backdropPalette = backdrop?.palette ?? null;
+    const backdropRgba = backdrop?.rgba ?? null;
+    const ox = backdrop?.originX ?? 0;
+    const oy = backdrop?.originY ?? 0;
     if (
       this.image?.key !== key ||
       this.image.pixels !== backdropPixels ||
-      this.image.palette !== backdropPalette
+      this.image.palette !== backdropPalette ||
+      this.image.backdropRgba !== backdropRgba ||
+      this.image.originX !== ox ||
+      this.image.originY !== oy
     ) {
       // the character composites OVER the live scene view; a stance's
       // "background" layer that is one flat colour is a key-colour matte
@@ -409,8 +421,15 @@ export class PuppetView {
             grab ? grabPalette(pal, backdrop.palette, grabLo, grabHi) : backdrop.palette, view,
           );
         }
-        for (let y = 0; y < backdrop.height && y < H; y++) {
-          rgba.set(view.subarray(y * backdrop.width * 4, (y + 1) * backdrop.width * 4), y * W * 4);
+        const top = Math.max(0, -oy);
+        const left = Math.max(0, -ox);
+        const rows = Math.min(backdrop.height, H - oy);
+        const cols = Math.min(backdrop.width, W - ox);
+        if (cols > left) {
+          for (let y = top; y < rows; y++) {
+            const s = (y * backdrop.width + left) * 4;
+            rgba.set(view.subarray(s, s + (cols - left) * 4), ((y + oy) * W + ox + left) * 4);
+          }
         }
       }
       // The caption bar's own black, in the PICTURE rather than only on the
@@ -488,7 +507,7 @@ export class PuppetView {
           }
         }
       }
-      this.image = { key, rgba, pixels: backdropPixels, palette: backdropPalette };
+      this.image = { key, rgba, pixels: backdropPixels, palette: backdropPalette, backdropRgba, originX: ox, originY: oy };
     }
     dest.set(this.image.rgba);
     this.compositeBand(dest);
